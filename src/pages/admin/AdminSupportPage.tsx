@@ -655,7 +655,7 @@ export const AdminSupportPage: React.FC<AdminSupportPageProps> = ({ onNavigate }
 
                 {messages.map((m) => {
                   const isAdmin = m.senderRole === 'admin';
--
+
                   return (
                     <div
                       key={m.id}
