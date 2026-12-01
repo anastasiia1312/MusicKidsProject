@@ -585,58 +585,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
               )}
             </div>
           )}
-
-          {/* HISTORIAL DE RESERVAS EXPIRADAS / VENCIDAS (Si existen) */}
-          {expiredLessons.length > 0 && (
-            <div className="mk-panel-card-compact bg-slate-50 border border-slate-200/80">
-              <button
-                type="button"
-                onClick={() => setShowExpiredLessonsHistory((prev) => !prev)}
-                className="w-full min-h-[44px] sm:min-h-[36px] flex items-center justify-between text-left cursor-pointer group"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-                  <span className="mk-text-secondary font-semibold text-slate-700 group-hover:text-slate-900">
-                    Historial de reservas vencidas ({expiredLessons.length})
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 text-[12px] text-slate-500 font-medium">
-                  <span>{showExpiredLessonsHistory ? 'Ocultar' : 'Mostrar'}</span>
-                  <ChevronDown
-                    className={`w-4 h-4 transition-transform duration-200 ${
-                      showExpiredLessonsHistory ? 'rotate-180' : ''
-                    }`}
-                  />
-                </div>
-              </button>
-
-              {showExpiredLessonsHistory && (
-                <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
-                  <p className="text-[12px] text-slate-500 leading-relaxed mb-2.5">
-                    Estas clases pertenecían a reservas de abonos que no recibieron confirmación de pago dentro del plazo de 24 horas y fueron liberadas para otros alumnos.
-                  </p>
-                  {expiredLessons.map((expired) => (
-                    <div
-                      key={expired.id}
-                      className="bg-white/80 rounded-xl p-3 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12px] text-slate-600"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 font-medium text-[11px] border border-amber-200">
-                          Reserva vencida (24h)
-                        </span>
-                        <span className="font-semibold text-slate-800">{expired.title}</span>
-                      </div>
-                      <div className="flex items-center gap-3 text-slate-500 text-[12px]">
-                        <span>Profesor/a: {expired.teacherName || 'Profesor'}</span>
-                        <span>•</span>
-                        <span>{formatLessonDateTime(expired.date)}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
     </StudentLayout>
   );
 };

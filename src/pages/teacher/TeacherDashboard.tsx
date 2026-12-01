@@ -733,74 +733,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         enableReadActions
       />
 
-      {(expiredBookings.length > 0 || confirmedBookingsNeedingMeet.length > 0) && (
+      {confirmedBookingsNeedingMeet.length > 0 && (
         <div className="space-y-4">
-          {/* HISTORIAL DE ABONOS CON PLAZO VENCIDO (Liberados automáticamente) */}
-          {expiredBookings.length > 0 && (
-            <div className="mk-panel-card-compact bg-slate-50/80 border border-slate-200/90">
-            <button
-              type="button"
-              onClick={() => setShowExpiredBookingsHistory((prev) => !prev)}
-              className="w-full min-h-[44px] sm:min-h-[36px] flex items-center justify-between text-left text-xs font-bold text-slate-700 hover:text-slate-900 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-2 flex-wrap">
-                <Clock className="w-4 h-4 text-slate-400" />
-                <span>Historial de abonos con plazo vencido ({expiredBookings.length})</span>
-                <span className="text-[11px] text-slate-400 font-normal hidden sm:inline">
-                  — Horarios liberados automáticamente para nuevas reservas
-                </span>
-              </div>
-              <span className="text-xs text-[#00537A] font-extrabold shrink-0 ml-2">
-                {showExpiredBookingsHistory ? 'Ocultar historial' : 'Ver historial'}
-              </span>
-            </button>
-
-            {showExpiredBookingsHistory && (
-              <div className="mt-3.5 space-y-2.5 pt-3.5 border-t border-slate-200/70 animate-in fade-in duration-200">
-                {expiredBookings.map((b) => {
-                  const studentName =
-                    b.studentName ||
-                    students.find((s) => s.uid === b.studentId)?.name ||
-                    'Alumno';
-                  const schedules = getDistinctSchedulesSummary(b);
-                  const totalAmount = (b.totalPrice || b.price || 0).toLocaleString('es-AR');
-
-                  return (
-                    <div
-                      key={b.id}
-                      className="bg-white rounded-xl p-3.5 sm:p-4 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-extrabold text-slate-800">{b.month}</span>
-                          <span className="text-slate-400">•</span>
-                          <span className="font-semibold text-slate-700">{studentName}</span>
-                          <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
-                            Plazo de 24h vencido
-                          </span>
-                        </div>
-                        <p className="text-slate-500 text-[11px]">
-                          {schedules} ({b.totalLessons} clases) — Los horarios ya están libres para otros alumnos.
-                        </p>
-                      </div>
-                      <div className="text-left sm:text-right shrink-0">
-                        <span className="font-extrabold text-slate-600 block">
-                          $ {totalAmount} {b.currency || 'ARS'}
-                        </span>
-                        <span className="text-[10px] text-slate-400">Transferencia no confirmada</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-        {/* RECUPERACIÓN DE ABONOS CONFIRMADOS SIN SALA GOOGLE MEET */}
-        {confirmedBookingsNeedingMeet.length > 0 && (
+          {/* RECUPERACIÓN DE ABONOS CONFIRMADOS SIN SALA GOOGLE MEET */}
           <div
             id="confirmed-bookings-meet-recovery"
-            className="mk-panel-card-compact mt-4 bg-amber-50/70 border border-amber-200/90 space-y-3"
+            className="mk-panel-card-compact bg-amber-50/70 border border-amber-200/90 space-y-3"
           >
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2.5">
@@ -890,7 +828,6 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               })}
             </div>
           </div>
-        )}
         </div>
       )}
 
