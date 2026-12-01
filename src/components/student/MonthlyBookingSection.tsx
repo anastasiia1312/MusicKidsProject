@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Sparkles,
   Info,
+  ChevronDown,
   ChevronRight,
   ShieldAlert,
   DollarSign,
@@ -74,6 +75,7 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
 
   // Reglas recurrentes seleccionadas (IDs)
   const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>([]);
+  const [showDetailedCalendar, setShowDetailedCalendar] = useState<boolean>(false);
 
   // Estados de datos remotos
   const [loading, setLoading] = useState<boolean>(true);
@@ -405,9 +407,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
             <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
               Reservar clases mensuales
             </h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Configurá 1, 2 o 3 horarios fijos por semana y visualizá todas las clases correspondientes al mes elegido.
-            </p>
           </div>
         </div>
       </div>
@@ -483,9 +482,9 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
-                { freq: 1, label: '1 clase por semana', desc: '4 o 5 clases al mes' },
-                { freq: 2, label: '2 clases por semana', desc: '8 a 10 clases al mes' },
-                { freq: 3, label: '3 clases por semana', desc: '12 a 14 clases al mes' },
+                { freq: 1, label: '1 clase por semana' },
+                { freq: 2, label: '2 clases por semana' },
+                { freq: 3, label: '3 clases por semana' },
               ].map((item) => {
                 const isSelected = targetFrequency === item.freq;
                 const itemRate = frequencyRates[item.freq as 1 | 2 | 3];
@@ -494,18 +493,15 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
                     key={item.freq}
                     type="button"
                     onClick={() => handleFrequencyChange(item.freq)}
-                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
+                    className={`px-4 py-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
                       isSelected
                         ? 'bg-[#E8F3F8] border-[#00537A] text-[#00537A] ring-1 ring-[#00537A]'
                         : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
                     }`}
                   >
-                    <div>
-                      <span className="font-extrabold text-sm block">{item.label}</span>
-                      <span className="text-xs text-slate-500 mt-0.5 block">{item.desc}</span>
-                    </div>
+                    <span className="font-extrabold text-sm block">{item.label}</span>
 
-                    <div className="mt-3 pt-2.5 border-t border-slate-200/70">
+                    <div className="mt-2 pt-2 border-t border-slate-200/70">
                       {itemRate.isConfigured ? (
                         <div className="text-xs font-extrabold text-[#00537A]">
                           $ {itemRate.price!.toLocaleString('es-AR')}{' '}
@@ -554,10 +550,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
                           : '12 a 14 clases (según días del mes)'}
                       </strong>
                     </div>
-
-                    <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                      El precio del abono es mensual y fijo, independientemente de la cantidad de clases del mes.
-                    </p>
                   </div>
 
                   <div className="flex flex-col md:items-end justify-center shrink-0 border-t md:border-t-0 md:border-l border-slate-200/80 pt-3 md:pt-0 md:pl-6">
@@ -570,9 +562,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
                         ARS
                       </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-full mt-1">
-                      Moneda ARS
-                    </span>
                   </div>
                 </div>
               ) : (
@@ -736,54 +725,68 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
               Seleccioná {targetFrequency} {targetFrequency === 1 ? 'horario' : 'horarios'} para calcular y visualizar la lista completa de clases de {selectedMonthOption.label}.
             </div>
           ) : previewResult ? (
-            <div className="space-y-5 pt-3 border-t border-slate-100">
-              {/* Barra de Resumen de Clases con Tarifa Fija Mensual */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
-                    Vista previa de cursada: {previewResult.monthLabel}
-                  </h3>
-                  <p className="text-xs text-slate-600">
-                    {previewResult.selectedRulesCount} {previewResult.selectedRulesCount === 1 ? 'horario semanal' : 'horarios semanales'} • Total de clases en el mes:{' '}
-                    <strong className="text-slate-900 font-bold">{previewResult.totalOccurrences} clases</strong>
-                  </p>
-                  <div className="flex items-center gap-2 pt-1 flex-wrap">
-                    <span className="text-xs font-bold text-[#00537A]">
-                      Abono mensual:{' '}
-                      {currentFixedRate.isConfigured
-                        ? `$ ${currentFixedRate.price!.toLocaleString('es-AR')} ARS`
-                        : 'Tarifa no configurada'}
-                    </span>
-                    <span className="text-[11px] font-semibold text-slate-500">
-                      • Moneda ARS • Precio mensual fijo
-                    </span>
-                  </div>
-                </div>
+            <div className="space-y-4">
+              {/* Enlace desplegable para ver u ocultar las fechas detalladas */}
+              <div className="space-y-3">
+                <button
+                  id="btn-toggle-detailed-calendar"
+                  type="button"
+                  aria-expanded={showDetailedCalendar}
+                  onClick={() => setShowDetailedCalendar((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#00537A] hover:text-[#003d5b] hover:underline transition-colors cursor-pointer"
+                >
+                  <Calendar className="w-4 h-4 shrink-0" />
+                  <span>{showDetailedCalendar ? 'Ocultar fechas' : 'Ver fechas de las clases'}</span>
+                  <ChevronDown
+                    className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                      showDetailedCalendar ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
 
-                <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    {previewResult.availableCount} disponibles
-                  </span>
-                  {previewResult.unavailableCount > 0 && (
-                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                      {previewResult.unavailableCount} con conflicto
+                {/* Lista Detallada de Ocurrencias del Mes (cerrada por defecto) */}
+                {showDetailedCalendar && (
+                  <div className="space-y-2 pt-1">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700 block">
+                      Calendario detallado de clases ({previewResult.totalOccurrences} fechas)
                     </span>
-                  )}
-                </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
+                      {previewResult.occurrences.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`p-3 rounded-2xl border transition-all flex flex-col justify-between gap-2 ${
+                            item.status === 'available'
+                              ? 'bg-white border-slate-200'
+                              : 'bg-slate-50/70 border-slate-200/90'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-xs font-extrabold text-slate-900 block">
+                                {item.formattedDate}
+                              </span>
+                              <span className="text-xs text-slate-500 font-semibold block mt-0.5">
+                                {item.startTime} - {item.endTime} ({item.duration} min)
+                              </span>
+                            </div>
+                            {renderStatusBadge(item.status, item.statusLabel)}
+                          </div>
+
+                          {item.conflictReason && (
+                            <p className="text-[11px] text-rose-700 bg-rose-50/70 border border-rose-200/60 rounded-xl px-2.5 py-1 font-medium mt-1">
+                              {item.conflictReason}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* Banner de Política de Abono Completo */}
-              {previewResult.isFullyAvailable ? (
-                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm flex items-start gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold block">Abono mensual 100% disponible</span>
-                    <p className="text-xs text-emerald-800 mt-0.5 leading-relaxed">
-                      Todas las {previewResult.totalOccurrences} clases del mes seleccionado están libres y disponibles para cursar de forma continua.
-                    </p>
-                  </div>
-                </div>
-              ) : (
+              {/* Advertencia cuando existan conflictos de disponibilidad (siempre visible) */}
+              {!previewResult.isFullyAvailable && (
                 <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm flex items-start gap-3">
                   <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                   <div>
@@ -794,44 +797,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
                   </div>
                 </div>
               )}
-
-              {/* Lista Detallada de Ocurrencias del Mes */}
-              <div className="space-y-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-700 block">
-                  Calendario detallado de clases ({previewResult.totalOccurrences} fechas)
-                </span>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
-                  {previewResult.occurrences.map((item) => (
-                    <div
-                      key={item.id}
-                      className={`p-3 rounded-2xl border transition-all flex flex-col justify-between gap-2 ${
-                        item.status === 'available'
-                          ? 'bg-white border-slate-200'
-                          : 'bg-slate-50/70 border-slate-200/90'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="text-xs font-extrabold text-slate-900 block">
-                            {item.formattedDate}
-                          </span>
-                          <span className="text-xs text-slate-500 font-semibold block mt-0.5">
-                            {item.startTime} - {item.endTime} ({item.duration} min)
-                          </span>
-                        </div>
-                        {renderStatusBadge(item.status, item.statusLabel)}
-                      </div>
-
-                      {item.conflictReason && (
-                        <p className="text-[11px] text-rose-700 bg-rose-50/70 border border-rose-200/60 rounded-xl px-2.5 py-1 font-medium mt-1">
-                          {item.conflictReason}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
 
               {/* ACCIÓN DE RESERVA TEMPORAL (SUBBLOQUE 6B.3) */}
               {previewResult.isFullyAvailable &&

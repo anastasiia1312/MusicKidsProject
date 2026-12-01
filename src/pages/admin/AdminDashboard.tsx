@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  ShieldCheck,
   Users,
   GraduationCap,
   Music,
-  LogOut,
   Search,
   Eye,
   RotateCw,
@@ -17,8 +15,6 @@ import {
   Lock,
   Unlock,
   CheckCircle2,
-  AlertTriangle,
-  Headphones,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { subscribeToAdminSupportCounts } from '../../services/supportService';
@@ -30,6 +26,8 @@ import {
   formatRegistrationDate,
   type AdminUserStats,
 } from '../../services/adminService';
+import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminStatCard } from '../../components/admin/AdminStatCard';
 import { UserDetailModal } from '../../components/admin/UserDetailModal';
 import { StatusConfirmationModal } from '../../components/admin/StatusConfirmationModal';
 
@@ -210,107 +208,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
   };
 
   return (
-    <div
-      id="admin-dashboard-container"
-      className="min-h-screen bg-[#F0F4F8] flex flex-col justify-between relative overflow-x-hidden selection:bg-[#FFB800]/30 selection:text-[#00537A]"
+    <AdminLayout
+      activeSection="users"
+      onNavigate={onNavigate}
+      onLogout={handleLogout}
+      adminName={userProfile?.name}
+      adminEmail={user?.email}
+      pendingSupportCount={adminSupportCounts.pending}
+      containerId="admin-dashboard-container"
+      headerId="admin-dashboard-header"
     >
-      {/* Elementos decorativos de fondo acordes a MusicKids */}
-      <div className="absolute inset-0 pointer-events-none select-none overflow-hidden z-0">
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-[#D7E6F1]/50 rounded-full blur-3xl" />
-        <div className="absolute -bottom-24 -left-24 w-80 h-80 sm:w-96 sm:h-96 bg-[#FFE29A]/30 rounded-full blur-3xl" />
-      </div>
-
-      {/* HEADER SUPERIOR DEL ADMINISTRADOR */}
-      <header
-        id="admin-dashboard-header"
-        className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 flex items-center justify-between relative z-20"
-      >
-        {/* Bloque Izquierdo: Logotipo MusicKids + Badge Admin */}
-        <div className="flex items-center gap-4 sm:gap-6">
-          <div
-            id="navbar-brand-admin"
-            className="flex items-center gap-1 cursor-pointer group select-none"
-            onClick={() => onNavigate('/admin/dashboard')}
-            title="Panel de Administración"
-          >
-            <span
-              className="font-abril text-[26px] sm:text-[30px] text-[#00537A] tracking-normal leading-none"
-              style={{ fontFamily: "'Abril Fatface', cursive, serif" }}
-            >
-              Music
-            </span>
-            <img
-              src="/images/logo-clef.png"
-              alt="Clave de Sol MusicKids"
-              className="h-8 sm:h-10 w-auto object-contain -mx-0.5 -mt-1 select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
-              referrerPolicy="no-referrer"
-            />
-            <span
-              className="font-abril text-[26px] sm:text-[30px] text-[#00537A] tracking-normal leading-none"
-              style={{ fontFamily: "'Abril Fatface', cursive, serif" }}
-            >
-              Kids
-            </span>
-          </div>
-
-          {/* Badge de Rol Administrador */}
-          <div className="hidden xs:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#00537A] text-white shadow-2xs">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Administrador</span>
-          </div>
-        </div>
-
-        {/* Navegación de secciones del Administrador */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate('/admin/dashboard')}
-            className="px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold bg-[#00537A] text-white shadow-2xs transition-colors"
-          >
-            Usuarios
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('/admin/support')}
-            className="px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold text-slate-700 hover:bg-white hover:text-[#00537A] transition-colors flex items-center gap-1.5 cursor-pointer"
-          >
-            <Headphones className="w-3.5 h-3.5" />
-            <span>Soporte</span>
-            {adminSupportCounts.pending > 0 && (
-              <span className="bg-[#FFB800] text-[#7A5A00] text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">
-                {adminSupportCounts.pending}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Bloque Derecho: Info del Admin + Botón Cerrar Sesión */}
-        <div className="flex items-center gap-3 sm:gap-4">
-          <div className="hidden sm:flex flex-col items-end text-right">
-            <span className="text-xs sm:text-sm font-bold text-slate-800">
-              {userProfile?.name || 'Administrador'}
-            </span>
-            <span className="text-xs text-slate-500 font-medium">
-              {user?.email}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            id="btn-admin-logout"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-full text-xs sm:text-sm font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 shadow-2xs transition-colors cursor-pointer"
-            title="Cerrar sesión"
-          >
-            <LogOut className="w-4 h-4 text-rose-500" />
-            <span>Salir</span>
-          </button>
-        </div>
-      </header>
-
-      {/* CONTENIDO PRINCIPAL */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 relative z-10 flex flex-col gap-6">
-        {/* Cabecera del Panel */}
+      {/* Cabecera del Panel */}
         <div className="bg-white rounded-[28px] sm:rounded-[32px] p-6 sm:p-8 shadow-xs border border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
@@ -347,77 +255,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
           aria-label="Resumen de usuarios"
           className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6"
         >
-          {/* Tarjeta 1: Total de usuarios registrados */}
-          <div className="bg-white rounded-[24px] p-5 sm:p-6 shadow-xs border border-slate-100 flex items-center justify-between hover:shadow-sm transition-shadow">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider font-parkinsans">
-                Total Usuarios
-              </p>
-              <h3
-                id="stat-total-users"
-                className="text-3xl sm:text-4xl font-extrabold text-[#00537A] font-parkinsans"
-                style={{ fontFamily: "'Parkinsans', sans-serif" }}
-              >
-                {isLoading ? (
-                  <span className="inline-block w-12 h-9 bg-slate-100 rounded-lg animate-pulse" />
-                ) : (
-                  stats.total
-                )}
-              </h3>
-             
-            </div>
-            <div className="w-14 h-14 rounded-2xl bg-[#DDF1F8] text-[#00537A] flex items-center justify-center shrink-0">
-              <Users className="w-7 h-7 stroke-[2]" />
-            </div>
-          </div>
-
-          {/* Tarjeta 2: Total de profesores */}
-          <div className="bg-white rounded-[24px] p-5 sm:p-6 shadow-xs border border-slate-100 flex items-center justify-between hover:shadow-sm transition-shadow">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider font-parkinsans">
-                Total Profesores
-              </p>
-              <h3
-                id="stat-total-teachers"
-                className="text-3xl sm:text-4xl font-extrabold text-indigo-700 font-parkinsans"
-                style={{ fontFamily: "'Parkinsans', sans-serif" }}
-              >
-                {isLoading ? (
-                  <span className="inline-block w-12 h-9 bg-slate-100 rounded-lg animate-pulse" />
-                ) : (
-                  stats.teachers
-                )}
-              </h3>
-              
-            </div>
-            <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
-              <GraduationCap className="w-7 h-7 stroke-[2]" />
-            </div>
-          </div>
-
-          {/* Tarjeta 3: Total de alumnos */}
-          <div className="bg-white rounded-[24px] p-5 sm:p-6 shadow-xs border border-slate-100 flex items-center justify-between hover:shadow-sm transition-shadow">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider font-parkinsans">
-                Total Alumnos
-              </p>
-              <h3
-                id="stat-total-students"
-                className="text-3xl sm:text-4xl font-extrabold text-emerald-700 font-parkinsans"
-                style={{ fontFamily: "'Parkinsans', sans-serif" }}
-              >
-                {isLoading ? (
-                  <span className="inline-block w-12 h-9 bg-slate-100 rounded-lg animate-pulse" />
-                ) : (
-                  stats.students
-                )}
-              </h3>
-            
-            </div>
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-              <Music className="w-7 h-7 stroke-[2]" />
-            </div>
-          </div>
+          <AdminStatCard
+            label="Total Usuarios"
+            value={stats.total}
+            valueId="stat-total-users"
+            isLoading={isLoading}
+            valueColorClass="text-[#00537A]"
+            iconBgClass="bg-[#DDF1F8]"
+            iconColorClass="text-[#00537A]"
+            icon={<Users className="w-7 h-7 stroke-[2]" />}
+          />
+          <AdminStatCard
+            label="Total Profesores"
+            value={stats.teachers}
+            valueId="stat-total-teachers"
+            isLoading={isLoading}
+            valueColorClass="text-indigo-700"
+            iconBgClass="bg-indigo-50"
+            iconColorClass="text-indigo-700"
+            icon={<GraduationCap className="w-7 h-7 stroke-[2]" />}
+          />
+          <AdminStatCard
+            label="Total Alumnos"
+            value={stats.students}
+            valueId="stat-total-students"
+            isLoading={isLoading}
+            valueColorClass="text-emerald-700"
+            iconBgClass="bg-emerald-50"
+            iconColorClass="text-emerald-700"
+            icon={<Music className="w-7 h-7 stroke-[2]" />}
+          />
         </section>
 
         {/* NOTIFICACIÓN TRAS ACCIÓN (FEEDBACK BANNER) */}
@@ -802,11 +669,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
             </span>
           </div>
         </section>
-      </main>
-
-      {/* Espaciado inferior de balance */}
-      <footer className="w-full py-6 shrink-0" />
-
       {/* MODAL DE DETALLE DE USUARIO (SOLO LECTURA) */}
       <UserDetailModal
         user={selectedUser}
@@ -823,6 +685,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
         actionType={statusActionType}
         isLoading={isUpdatingStatus}
       />
-    </div>
+    </AdminLayout>
   );
 };
