@@ -32,7 +32,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   return (
     <div
       id={containerId}
-      className="min-h-screen bg-[#F0F4F8] flex flex-col justify-between relative overflow-x-hidden selection:bg-[#FFB800]/30 selection:text-[#00537A]"
+      className="mk-panel-scope min-h-screen bg-[#F0F4F8] flex flex-col justify-between relative overflow-x-hidden selection:bg-[#FFB800]/30 selection:text-[#00537A]"
     >
       {/* Elementos decorativos de fondo acordes a MusicKids */}
       <div className="absolute inset-0 pointer-events-none select-none overflow-hidden z-0">
@@ -43,10 +43,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       {/* HEADER SUPERIOR UNIFICADO DEL ADMINISTRADOR */}
       <header
         id={headerId}
-        className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-4 flex flex-wrap md:flex-nowrap items-center justify-between gap-y-3 gap-x-4 relative z-20"
+        className="mk-admin-container mk-panel-header px-4 sm:px-5 lg:px-6 flex flex-wrap md:flex-nowrap items-center justify-between gap-y-2.5 gap-x-4 relative z-20"
       >
         {/* Bloque Izquierdo: Logotipo MusicKids + Badge Admin */}
-        <div className="flex items-center gap-4 sm:gap-6 shrink-0">
+        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
           <div
             id="navbar-brand-admin"
             className="flex items-center gap-1 cursor-pointer group select-none"
@@ -74,7 +74,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           </div>
 
           {/* Badge de Rol Administrador */}
-          <div className="hidden xs:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#00537A] text-white shadow-2xs">
+          <div className="hidden xs:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-bold bg-[#00537A] text-white shadow-2xs">
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Administrador</span>
           </div>
@@ -89,7 +89,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             type="button"
             onClick={() => onNavigate('/admin/dashboard')}
             aria-current={isUsersActive ? 'page' : undefined}
-            className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            className={`mk-btn rounded-full font-bold transition-colors cursor-pointer inline-flex items-center justify-center ${
               isUsersActive
                 ? 'bg-[#00537A] text-white shadow-2xs'
                 : 'text-slate-700 hover:bg-white hover:text-[#00537A]'
@@ -101,16 +101,16 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             type="button"
             onClick={() => onNavigate('/admin/support')}
             aria-current={isSupportActive ? 'page' : undefined}
-            className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+            className={`mk-btn rounded-full font-bold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
               isSupportActive
                 ? 'bg-[#00537A] text-white shadow-2xs'
                 : 'text-slate-700 hover:bg-white hover:text-[#00537A]'
             }`}
           >
-            <Headphones className="w-3.5 h-3.5" />
+            <Headphones className="w-4 h-4" />
             <span>Soporte</span>
             {pendingSupportCount > 0 && (
-              <span className="bg-[#FFB800] text-[#7A5A00] text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">
+              <span className="bg-[#FFB800] text-[#7A5A00] text-[10px] font-extrabold px-1.5 py-0.5 rounded-full leading-none">
                 {pendingSupportCount}
               </span>
             )}
@@ -118,12 +118,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </nav>
 
         {/* Bloque Derecho: Info del Admin + Botón Cerrar Sesión */}
-        <div className="order-2 md:order-3 flex items-center gap-3 sm:gap-4 shrink-0">
+        <div className="order-2 md:order-3 flex items-center gap-2.5 sm:gap-3.5 shrink-0">
           <div className="hidden sm:flex flex-col items-end text-right">
-            <span className="text-xs sm:text-sm font-bold text-slate-800">
+            <span className="text-[13px] font-bold text-slate-800 leading-tight">
               {adminName || 'Administrador'}
             </span>
-            <span className="text-xs text-slate-500 font-medium">
+            <span className="text-[12px] text-slate-500 font-medium leading-tight">
               {adminEmail}
             </span>
           </div>
@@ -132,7 +132,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             type="button"
             id="btn-admin-logout"
             onClick={onLogout}
-            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-full text-xs sm:text-sm font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 shadow-2xs transition-colors cursor-pointer"
+            className="mk-btn inline-flex items-center justify-center gap-1.5 rounded-full font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 shadow-2xs transition-colors cursor-pointer"
             title="Cerrar sesión"
           >
             <LogOut className="w-4 h-4 text-rose-500" />
@@ -142,12 +142,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       </header>
 
       {/* CONTENIDO PRINCIPAL */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 relative z-10 flex flex-col gap-6">
+      <main className="flex-1 mk-admin-container mk-panel-main px-4 sm:px-5 lg:px-6 py-3 sm:py-5 relative z-10 flex flex-col">
         {children}
       </main>
 
       {/* Espaciado inferior de balance */}
-      <footer className="w-full py-6 shrink-0" />
+      <footer className="w-full py-3.5 shrink-0" />
     </div>
   );
 };

@@ -15,6 +15,7 @@ import {
   Video,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useNotifications } from '../../context/NotificationsContext';
 import { getTeacherLessons, getStudents } from '../../services/lessonService';
 import {
   getTeacherMonthlyBookings,
@@ -158,6 +159,7 @@ function getBookingExpirationInfo(booking: MonthlyBooking): {
 
 export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }) => {
   const { user } = useAuth();
+  const { syncSourceData } = useNotifications();
 
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [students, setStudents] = useState<UserProfile[]>([]);
@@ -244,6 +246,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
     try {
       const bookings = await getTeacherMonthlyBookings(user.uid, teacherLessons);
       setMonthlyBookings(bookings);
+      try {
+        syncSourceData({ bookings });
+      } catch {
+        // Sincronización defensiva: un aviso en el contexto no afecta la carga del dashboard
+      }
     } catch (err: any) {
       console.warn('Aviso al consultar abonos mensuales:', err);
       setMonthlyBookings([]);
@@ -434,7 +441,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
       <div
         key={lesson.id}
         id={`lesson-card-${lesson.id}`}
-        className={`bg-white rounded-[24px] p-5 sm:p-6 shadow-xs border hover:shadow-md transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-5 relative group ${
+        className={`mk-lesson-card bg-white shadow-xs border hover:shadow-md transition-shadow flex flex-col sm:flex-row sm:items-center justify-between relative group ${
           temporalState.phase === 'in_progress'
             ? 'border-emerald-200'
             : isCancelled
@@ -443,9 +450,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         }`}
       >
         {/* Lado Izquierdo: Icono Musical + Información de la Clase */}
-        <div className="flex items-center gap-4 sm:gap-5 min-w-0">
+        <div className="flex items-center gap-3.5 min-w-0">
           <div
-            className={`w-16 h-16 sm:w-18 sm:h-18 rounded-2xl flex items-center justify-center shrink-0 ${
+            className={`mk-lesson-icon-box flex items-center justify-center ${
               isCancelled
                 ? 'bg-rose-50 text-rose-500'
                 : temporalState.phase === 'past'
@@ -453,14 +460,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                 : 'bg-[#DDF1F8] text-[#00537A]'
             }`}
           >
-            <Music className="w-8 h-8 sm:w-9 sm:h-9 stroke-[2]" />
+            <Music className="mk-lesson-icon stroke-[2]" />
           </div>
 
           <div className="min-w-0 flex-1">
             {/* Indicador Visual Temporal + Estado de Pago */}
-            <div className="flex items-center gap-2 mb-2 flex-wrap select-none">
+            <div className="flex items-center gap-1.5 mb-1.5 flex-wrap select-none">
               <div
-                className={`inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full ${temporalBadgeClass}`}
+                className={`inline-flex items-center gap-1.5 text-[12px] px-2.5 py-0.5 rounded-full ${temporalBadgeClass}`}
               >
                 {temporalState.phase === 'in_progress' && (
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -468,13 +475,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                 <span>{temporalState.label}</span>
               </div>
               {!isCancelled && isPendingPayment && (
-                <div className="inline-flex items-center bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                <div className="inline-flex items-center bg-amber-100 text-amber-900 border border-amber-200 text-[12px] font-bold px-2.5 py-0.5 rounded-full">
                   <Clock className="w-3 h-3 mr-1 text-amber-700" />
                   <span>Transferencia por confirmar</span>
                 </div>
               )}
               {!isCancelled && isConfirmedPayment && (
-                <div className="inline-flex items-center bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
+                <div className="inline-flex items-center bg-emerald-100 text-emerald-800 border border-emerald-200 text-[12px] font-bold px-2.5 py-0.5 rounded-full">
                   <CheckCircle2 className="w-3 h-3 mr-1 text-emerald-600" />
                   <span>Abono confirmado</span>
                 </div>
@@ -484,7 +491,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
             {/* Título de la clase */}
             <h4
               onClick={() => onNavigate(`/lesson/${lesson.id}`)}
-              className="font-parkinsans text-lg sm:text-xl font-bold text-slate-900 truncate hover:text-[#00537A] transition-colors cursor-pointer"
+              className="font-parkinsans mk-title-card font-bold text-slate-900 truncate hover:text-[#00537A] transition-colors cursor-pointer"
               style={{ fontFamily: "'Parkinsans', sans-serif" }}
               title="Entrar al aula de la clase"
             >
@@ -493,7 +500,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
 
             {/* Datos de la clase: Alumno, Fecha y Duración */}
             <div
-              className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-slate-600 mt-1.5 font-siemreap"
+              className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mk-text-secondary text-slate-600 mt-1 font-siemreap"
               style={{ fontFamily: "'Siemreap', sans-serif" }}
             >
               <div className="flex items-center gap-1.5">
@@ -518,7 +525,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         </div>
 
         {/* Lado Derecho: Acceso a la clase (Google Meet y Aula virtual) */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 shrink-0 pt-3 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 shrink-0 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-100">
           {/* Botón Meet: Reglas idénticas para profesor y alumno */}
           {meetAccess.canJoin && meetAccess.meetUrl ? (
             <a
@@ -526,7 +533,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               href={meetAccess.meetUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white font-semibold text-sm sm:text-base px-6 sm:px-7 py-2.5 rounded-full shadow-2xs transition-all cursor-pointer whitespace-nowrap text-center flex items-center justify-center gap-2"
+              className="mk-btn bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white font-semibold rounded-full shadow-2xs transition-all cursor-pointer whitespace-nowrap text-center flex items-center justify-center gap-1.5"
             >
               <Video className="w-4 h-4 shrink-0" />
               <span>Unirse a Meet</span>
@@ -539,7 +546,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                 disabled
                 aria-disabled="true"
                 title={meetAccess.availabilityMessage || undefined}
-                className="bg-slate-200 text-slate-500 font-semibold text-sm sm:text-base px-6 sm:px-7 py-2.5 rounded-full shadow-2xs cursor-not-allowed whitespace-nowrap text-center flex items-center justify-center gap-2"
+                className="mk-btn bg-slate-200 text-slate-500 font-semibold rounded-full shadow-2xs cursor-not-allowed whitespace-nowrap text-center flex items-center justify-center gap-1.5"
               >
                 <Video className="w-4 h-4 shrink-0" />
                 <span>Unirse a Meet</span>
@@ -556,7 +563,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               disabled
               aria-disabled="true"
               title="Se habilitará Google Meet una vez confirmado el pago del abono"
-              className="bg-slate-200 text-slate-500 font-semibold text-xs sm:text-sm px-5 py-2.5 rounded-full shadow-2xs cursor-not-allowed whitespace-nowrap text-center"
+              className="mk-btn bg-slate-200 text-slate-500 font-semibold rounded-full shadow-2xs cursor-not-allowed whitespace-nowrap text-center"
             >
               Meet (Pendiente de pago)
             </button>
@@ -572,7 +579,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                 return (
                   <span
                     title="La solicitud previa a Google Meet quedó en estado incierto para evitar salas duplicadas"
-                    className="bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-xs px-4 py-2.5 rounded-full whitespace-nowrap text-center"
+                    className="bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-[12px] px-3.5 py-2 rounded-full whitespace-nowrap text-center"
                   >
                     Meet en revisión
                   </span>
@@ -587,7 +594,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                   onClick={() =>
                     handleProvisionMeetForBooking(bookingId, bookingHasExistingUrl)
                   }
-                  className="bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white font-semibold text-xs sm:text-sm px-5 py-2.5 rounded-full shadow-2xs transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap text-center flex items-center justify-center gap-2"
+                  className="mk-btn bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white font-semibold rounded-full shadow-2xs transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap text-center flex items-center justify-center gap-1.5"
                 >
                   {isBookingProvisioning ? (
                     <>
@@ -613,11 +620,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               id={`btn-view-lesson-${lesson.id}`}
               type="button"
               onClick={() => onNavigate(`/lesson/${lesson.id}`)}
-              className={`${
+              className={`mk-btn ${
                 meetAccess.canJoin || canProvisionMissingMeet
                   ? 'bg-slate-100 hover:bg-slate-200 text-slate-800'
                   : 'bg-[#00537A] hover:bg-[#004262] text-white'
-              } active:scale-95 font-semibold text-sm sm:text-base px-5 sm:px-6 py-2.5 rounded-full shadow-2xs transition-all cursor-pointer whitespace-nowrap text-center flex items-center justify-center gap-1.5`}
+              } active:scale-95 font-semibold rounded-full shadow-2xs transition-all cursor-pointer whitespace-nowrap text-center flex items-center justify-center gap-1.5`}
             >
               <span>Aula virtual</span>
               <ArrowRight className="w-4 h-4 shrink-0" />
@@ -686,17 +693,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
       )}
 
       {/* Cabecera de la Sección Principal */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2
             id="main-section-title"
-            className="font-parkinsans text-2xl sm:text-3xl font-bold text-[#00537A] tracking-tight leading-tight"
+            className="font-parkinsans mk-title-main font-bold text-[#00537A] tracking-tight"
             style={{ fontFamily: "'Parkinsans', sans-serif" }}
           >
             Panel del Profesor
           </h2>
           <p
-            className="font-siemreap text-slate-500 text-sm sm:text-base mt-1"
+            className="font-siemreap mk-text-primary text-slate-500 mt-0.5"
             style={{ fontFamily: "'Siemreap', sans-serif" }}
           >
             Gestioná tus clases programadas y confirmá las transferencias de abonos mensuales.
@@ -708,7 +715,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
           id="btn-create-lesson-main"
           type="button"
           onClick={() => onNavigate('/teacher/lessons/new')}
-          className="bg-[#FFB800] hover:bg-[#E6A600] active:scale-95 text-white font-bold text-sm sm:text-base px-6 py-2.5 rounded-full shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all self-start sm:self-auto shrink-0"
+          className="mk-btn bg-[#FFB800] hover:bg-[#E6A600] active:scale-95 text-white font-bold rounded-full shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all self-start sm:self-auto shrink-0"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
           <span>Nueva clase</span>
@@ -723,17 +730,18 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         bookings={monthlyBookings}
         studentNameById={studentNameById}
         onConfirmPayment={handleOpenConfirmPaymentModal}
+        enableReadActions
       />
 
       {(expiredBookings.length > 0 || confirmedBookingsNeedingMeet.length > 0) && (
         <div className="space-y-4">
           {/* HISTORIAL DE ABONOS CON PLAZO VENCIDO (Liberados automáticamente) */}
           {expiredBookings.length > 0 && (
-            <div className="bg-slate-50/80 border border-slate-200/90 rounded-[20px] p-4 sm:p-5">
+            <div className="mk-panel-card-compact bg-slate-50/80 border border-slate-200/90">
             <button
               type="button"
               onClick={() => setShowExpiredBookingsHistory((prev) => !prev)}
-              className="w-full flex items-center justify-between text-left text-xs font-bold text-slate-700 hover:text-slate-900 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] sm:min-h-[36px] flex items-center justify-between text-left text-xs font-bold text-slate-700 hover:text-slate-900 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2 flex-wrap">
                 <Clock className="w-4 h-4 text-slate-400" />
@@ -792,7 +800,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
         {confirmedBookingsNeedingMeet.length > 0 && (
           <div
             id="confirmed-bookings-meet-recovery"
-            className="mt-4 bg-amber-50/70 border border-amber-200/90 rounded-[24px] p-5 space-y-3"
+            className="mk-panel-card-compact mt-4 bg-amber-50/70 border border-amber-200/90 space-y-3"
           >
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2.5">
@@ -858,7 +866,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                         onClick={() =>
                           handleProvisionMeetForBooking(bookingId, hasExistingBookingUrl)
                         }
-                        className="px-4 py-2.5 rounded-full bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white font-bold text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 shrink-0"
+                        className="mk-btn rounded-full bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white font-bold transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 shrink-0"
                       >
                         {isBookingProvisioning ? (
                           <>
@@ -887,23 +895,23 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
       )}
 
       {/* SECCIÓN 2: PRÓXIMAS CLASES, CLASES PASADAS Y CANCELADAS */}
-      <div className="space-y-4 pt-4 border-t border-slate-100">
+      <div className="space-y-3.5 pt-3 border-t border-slate-100">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3
-                className="font-parkinsans text-xl sm:text-2xl font-bold text-[#00537A] tracking-tight leading-tight"
+                className="font-parkinsans mk-title-section font-bold text-[#00537A] tracking-tight"
                 style={{ fontFamily: "'Parkinsans', sans-serif" }}
               >
                 Próximas clases
               </h3>
               {upcomingLessons.length > 0 && (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-[#E8F3F8] text-[#00537A]">
+                <span className="px-2 py-0.5 rounded-full text-[12px] font-extrabold bg-[#E8F3F8] text-[#00537A]">
                   {upcomingLessons.length}
                 </span>
               )}
             </div>
-            <p className="font-siemreap text-slate-500 text-xs sm:text-sm mt-0.5">
+            <p className="font-siemreap mk-text-secondary text-slate-500 mt-0.5">
               Aquí puedes ver y gestionar tus clases programadas y en curso.
             </p>
           </div>
@@ -911,35 +919,35 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
 
         {/* LISTADO DE TARJETAS DE CLASE (Organización cronológica real) */}
         {loadingLessons ? (
-          <div className="bg-white rounded-[24px] p-12 border border-slate-100 flex flex-col items-center justify-center text-slate-400 gap-3 shadow-xs">
-            <Loader2 className="w-8 h-8 animate-spin text-[#00537A]" />
-            <span className="text-sm font-medium">Cargando clases...</span>
+          <div className="mk-panel-card-compact bg-white py-10 border border-slate-100 flex flex-col items-center justify-center text-slate-400 gap-2.5 shadow-xs">
+            <Loader2 className="w-7 h-7 animate-spin text-[#00537A]" />
+            <span className="mk-text-primary font-medium">Cargando clases...</span>
           </div>
         ) : lessonsError ? (
-          <div className="bg-rose-50 border border-rose-200 rounded-[24px] p-8 text-center flex flex-col items-center gap-3">
-            <AlertCircle className="w-8 h-8 text-rose-500" />
-            <p className="text-sm font-medium text-rose-700">{lessonsError}</p>
+          <div className="mk-panel-card-compact bg-rose-50 border border-rose-200 py-7 text-center flex flex-col items-center gap-3">
+            <AlertCircle className="w-7 h-7 text-rose-500" />
+            <p className="mk-text-primary font-medium text-rose-700">{lessonsError}</p>
             <button
               type="button"
               onClick={loadData}
-              className="px-4 py-2 bg-white rounded-xl text-xs font-bold text-rose-700 border border-rose-200 hover:bg-rose-100/50 transition cursor-pointer"
+              className="mk-btn-compact bg-white rounded-xl font-bold text-rose-700 border border-rose-200 hover:bg-rose-100/50 transition cursor-pointer"
             >
               Reintentar
             </button>
           </div>
         ) : !hasAnyDisplayableLessons ? (
-          <div className="bg-white rounded-[24px] p-10 sm:p-14 border border-slate-100 text-center flex flex-col items-center justify-center shadow-xs">
-            <div className="w-16 h-16 rounded-2xl bg-[#DDF1F8] text-[#00537A] flex items-center justify-center mb-4">
-              <Music className="w-8 h-8" />
+          <div className="mk-panel-card bg-white py-9 sm:py-11 border border-slate-100 text-center flex flex-col items-center justify-center shadow-xs">
+            <div className="mk-lesson-icon-box bg-[#DDF1F8] text-[#00537A] flex items-center justify-center mb-3.5">
+              <Music className="mk-lesson-icon" />
             </div>
             <h4
-              className="font-parkinsans text-lg sm:text-xl font-bold text-slate-800 mb-1"
+              className="font-parkinsans mk-title-section font-bold text-slate-800 mb-1"
               style={{ fontFamily: "'Parkinsans', sans-serif" }}
             >
               Todavía no tienes clases programadas
             </h4>
             <p
-              className="font-siemreap text-xs sm:text-sm text-slate-500 max-w-md mb-6"
+              className="font-siemreap mk-text-secondary text-slate-500 max-w-md mb-5"
               style={{ fontFamily: "'Siemreap', sans-serif" }}
             >
               Comienza agendando tu primera clase particular de música con cualquiera de tus alumnos
@@ -948,27 +956,27 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
             <button
               type="button"
               onClick={() => onNavigate('/teacher/lessons/new')}
-              className="bg-[#FFB800] hover:bg-[#E6A600] active:scale-95 text-white font-bold text-sm px-6 py-2.5 rounded-full shadow-sm flex items-center gap-2 cursor-pointer transition-all"
+              className="mk-btn bg-[#FFB800] hover:bg-[#E6A600] active:scale-95 text-white font-bold rounded-full shadow-sm flex items-center gap-2 cursor-pointer transition-all"
             >
               <Plus className="w-4 h-4 stroke-[3]" />
               <span>Crear primera clase</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-8">
+          <div className="mk-section-stack">
             {/* 1. PRÓXIMAS CLASES (Futuras y en curso, orden ascendente) */}
-            <section id="teacher-upcoming-lessons-section" className="space-y-4">
+            <section id="teacher-upcoming-lessons-section" className="space-y-3">
               {upcomingLessons.length === 0 ? (
-                <div className="bg-white rounded-[24px] p-6 sm:p-8 border border-slate-100 text-center flex flex-col items-center justify-center shadow-xs">
-                  <p className="font-parkinsans text-sm sm:text-base font-bold text-slate-700">
+                <div className="mk-panel-card-compact bg-white border border-slate-100 text-center flex flex-col items-center justify-center shadow-xs">
+                  <p className="font-parkinsans mk-title-card font-bold text-slate-700">
                     No tienes próximas clases programadas en este momento
                   </p>
-                  <p className="font-siemreap text-xs text-slate-500 mt-1">
+                  <p className="font-siemreap mk-text-secondary text-slate-500 mt-1">
                     Podés consultar tus clases pasadas abajo o agendar una nueva clase.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {upcomingLessons.map((lesson) => renderLessonCard(lesson))}
                 </div>
               )}
@@ -978,20 +986,20 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
             {pastLessons.length > 0 && (
               <section
                 id="teacher-past-lessons-section"
-                className="space-y-4 pt-4 border-t border-slate-200/70"
+                className="space-y-3 pt-3.5 border-t border-slate-200/70"
               >
-                <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h3
-                    className="font-parkinsans text-xl sm:text-2xl font-bold text-slate-800 tracking-tight"
+                    className="font-parkinsans mk-title-section font-bold text-slate-800 tracking-tight"
                     style={{ fontFamily: "'Parkinsans', sans-serif" }}
                   >
                     Clases pasadas
                   </h3>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-slate-200/80 text-slate-700">
+                  <span className="px-2 py-0.5 rounded-full text-[12px] font-extrabold bg-slate-200/80 text-slate-700">
                     {pastLessons.length}
                   </span>
                 </div>
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {pastLessons.map((lesson) => renderLessonCard(lesson))}
                 </div>
               </section>
@@ -1001,16 +1009,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
             {cancelledLessons.length > 0 && (
               <section
                 id="teacher-cancelled-lessons-section"
-                className="space-y-4 pt-4 border-t border-slate-200/70"
+                className="space-y-3 pt-3.5 border-t border-slate-200/70"
               >
-                <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h3
-                    className="font-parkinsans text-lg sm:text-xl font-bold text-slate-700 tracking-tight"
+                    className="font-parkinsans mk-title-section font-bold text-slate-700 tracking-tight"
                     style={{ fontFamily: "'Parkinsans', sans-serif" }}
                   >
                     Clases canceladas
                   </h3>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-rose-100 text-rose-800">
+                  <span className="px-2 py-0.5 rounded-full text-[12px] font-extrabold bg-rose-100 text-rose-800">
                     {cancelledLessons.length}
                   </span>
                 </div>
@@ -1030,7 +1038,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="relative w-full max-w-lg bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-100 space-y-5">
+          <div className="mk-panel-card relative w-full max-w-lg bg-white shadow-2xl border border-slate-100 space-y-4">
             <button
               type="button"
               disabled={isConfirming}
@@ -1040,20 +1048,20 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                   setSelectedBookingForConfirm(null);
                 }
               }}
-              className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
+              className="mk-icon-btn absolute top-4 right-4 inline-flex items-center justify-center rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
               aria-label="Cerrar modal"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center">
-                <AlertTriangle className="w-6 h-6 text-amber-700" />
+            <div className="space-y-1.5">
+              <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center">
+                <AlertTriangle className="w-5 h-5 text-amber-700" />
               </div>
-              <h3 className="font-parkinsans text-xl font-bold text-slate-900">
+              <h3 className="font-parkinsans mk-title-section font-bold text-slate-900">
                 Confirmar recepción de pago
               </h3>
-              <p className="font-siemreap text-xs text-slate-600">
+              <p className="font-siemreap mk-text-secondary text-slate-600">
                 Abono mensual de música • MusicKids
               </p>
             </div>
@@ -1127,7 +1135,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 disabled={isConfirming}
@@ -1135,7 +1143,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                   setIsConfirmModalOpen(false);
                   setSelectedBookingForConfirm(null);
                 }}
-                className="px-4 py-2.5 rounded-xl font-bold text-xs text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
+                className="mk-btn rounded-xl font-bold text-slate-600 hover:text-slate-800 hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
               >
                 Cancelar
               </button>
@@ -1204,16 +1212,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                     await loadData();
                   }
                 }}
-                className="px-5 py-2.5 rounded-xl font-extrabold text-xs text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 transition-all shadow-md disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+                className="mk-btn rounded-xl font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isConfirming ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Confirmando pago en servidor...</span>
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <CheckCircle2 className="w-4 h-4" />
                     <span>Sí, confirmar pago recibido</span>
                   </>
                 )}

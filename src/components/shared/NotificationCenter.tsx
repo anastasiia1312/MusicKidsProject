@@ -18,6 +18,11 @@ import type {
   PendingBookingBankDetailsResult,
 } from '../../types/monthlyBooking';
 import type { Task } from '../../types/task';
+import {
+  buildNotificationId,
+  isValidNotificationSourceId,
+} from '../../types/notification';
+import { useNotifications } from '../../context/NotificationsContext';
 
 const MONTH_NAMES_SPANISH = [
   'Enero',
@@ -119,6 +124,12 @@ interface TeacherNotificationCenterProps {
   bookings: MonthlyBooking[];
   studentNameById: Record<string, string>;
   onConfirmPayment: (booking: MonthlyBooking) => void;
+  /**
+   * Reservado para Fase 4 (junto con la campana con historial).
+   * En Fase 3 permanece desactivado por defecto (`false`) para evitar ocultar notificaciones
+   * antes de contar con el historial accesible desde la campana.
+   */
+  enableReadActions?: boolean;
 }
 
 interface StudentNotificationCenterProps {
@@ -131,6 +142,12 @@ interface StudentNotificationCenterProps {
   loadingBankDetailsByBookingId?: Record<string, boolean>;
   tasks: Task[];
   onNavigate: (path: string) => void;
+  /**
+   * Reservado para Fase 4 (junto con la campana con historial).
+   * En Fase 3 permanece desactivado por defecto (`false`) para evitar ocultar notificaciones
+   * antes de contar con el historial accesible desde la campana.
+   */
+  enableReadActions?: boolean;
 }
 
 export type NotificationCenterProps =
@@ -138,13 +155,36 @@ export type NotificationCenterProps =
   | StudentNotificationCenterProps;
 
 export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => {
-  const { role, id, loading = false, bookings } = props;
+  const { role, id, loading = false, bookings, enableReadActions = false } = props;
+  const {
+    readStates,
+    hasReadStatesConfirmed,
+    readStatesError,
+    markAsRead,
+  } = useNotifications();
+
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [copiedBookingId, setCopiedBookingId] = useState<string | null>(null);
+  const [markingReadIds, setMarkingReadIds] = useState<Record<string, boolean>>({});
+  const [readActionError, setReadActionError] = useState<string | null>(null);
 
-  // Filtrar y deduplicar reservas pendientes vigentes (excluyendo expiradas), más urgentes primero
+  // Solo aplicar filtrado efectivo cuando Fase 4 habilite el historial y Firestore confirme
+  // los estados de lectura sin errores (un error nunca oculta notificaciones existentes).
+  const canFilterReadInformational =
+    enableReadActions && hasReadStatesConfirmed && !readStatesError;
+
+  // 1. NOTIFICACIONES ACCIONABLES ACTIVAS (reservas pendientes vigentes, más urgentes primero).
+  // Permanecen visibles y accionables independientemente de los estados de lectura.
   const activePendingBookings = useMemo(() => {
-    const uniqueMap = new Map<string, { booking: MonthlyBooking; expiresAtMs: number }>();
+    const uniqueMap = new Map<
+      string,
+      {
+        booking: MonthlyBooking;
+        expiresAtMs: number;
+        notificationId: string | null;
+        category: 'actionable';
+      }
+    >();
 
     for (const booking of bookings) {
       const bookingId = booking.id?.trim();
@@ -153,27 +193,106 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
 
       const expiresAtMs = toTimestampMs(booking.expiresAt);
       if (expiresAtMs === null) continue;
-      uniqueMap.set(bookingId, { booking, expiresAtMs });
+
+      const notificationId = isValidNotificationSourceId(bookingId)
+        ? buildNotificationId(
+            role === 'teacher' ? 'teacher_pending_payment' : 'student_pending_payment',
+            bookingId
+          )
+        : null;
+
+      uniqueMap.set(bookingId, {
+        booking,
+        expiresAtMs,
+        notificationId,
+        category: 'actionable',
+      });
     }
 
     return Array.from(uniqueMap.values()).sort((a, b) => a.expiresAtMs - b.expiresAtMs);
-  }, [bookings, nowMs]);
+  }, [bookings, nowMs, role]);
 
-  // Deduplicar tareas del alumno y ordenar por publicación más reciente primero
-  const studentTasks = useMemo(() => {
-    if (role !== 'student') return [];
+  // 2. NOTIFICACIONES INFORMATIVAS DEL ALUMNO (distinguiendo no leídas vs. leídas).
+  const { visibleStudentTasks, readStudentTasks } = useMemo(() => {
+    if (role !== 'student') {
+      return {
+        unreadStudentTasks: [] as Array<{
+          task: Task;
+          createdAtMs: number | null;
+          notificationId: string | null;
+          isRead: boolean;
+          category: 'informational';
+        }>,
+        readStudentTasks: [] as Array<{
+          task: Task;
+          createdAtMs: number | null;
+          notificationId: string | null;
+          isRead: boolean;
+          category: 'informational';
+        }>,
+        visibleStudentTasks: [] as Array<{
+          task: Task;
+          createdAtMs: number | null;
+          notificationId: string | null;
+          isRead: boolean;
+          category: 'informational';
+        }>,
+      };
+    }
+
     const seen = new Set<string>();
-    const list: Array<{ task: Task; createdAtMs: number | null }> = [];
+    const classified: Array<{
+      task: Task;
+      createdAtMs: number | null;
+      notificationId: string | null;
+      isRead: boolean;
+      category: 'informational';
+    }> = [];
 
     for (const task of props.tasks) {
       const taskId = task.id?.trim();
       if (!taskId || seen.has(taskId)) continue;
       seen.add(taskId);
-      list.push({ task, createdAtMs: toTimestampMs(task.createdAt) });
+
+      const notificationId = isValidNotificationSourceId(taskId)
+        ? buildNotificationId('student_task', taskId)
+        : null;
+
+      // Solo considerar leída una tarea si Firestore confirmó los estados de lectura sin errores
+      const isRead = Boolean(
+        notificationId &&
+          hasReadStatesConfirmed &&
+          !readStatesError &&
+          readStates[notificationId]?.read === true
+      );
+
+      classified.push({
+        task,
+        createdAtMs: toTimestampMs(task.createdAt),
+        notificationId,
+        isRead,
+        category: 'informational',
+      });
     }
 
-    return list.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
-  }, [role, role === 'student' ? props.tasks : null]);
+    classified.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+
+    const unreadStudentTasks = classified.filter((item) => !item.isRead);
+    const readStudentTasks = classified.filter((item) => item.isRead);
+
+    return {
+      unreadStudentTasks,
+      readStudentTasks,
+      visibleStudentTasks: canFilterReadInformational ? unreadStudentTasks : classified,
+    };
+  }, [
+    role,
+    role === 'student' ? props.tasks : null,
+    readStates,
+    hasReadStatesConfirmed,
+    readStatesError,
+    canFilterReadInformational,
+  ]);
 
   // Temporizador local liviano (sin consultas a Firestore) para actualizar tiempo restante
   // y retirar automáticamente reservas que alcanzan su vencimiento de 24h
@@ -234,40 +353,84 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
     }
   };
 
+  // Marcar una tarea informativa como leída únicamente si el historial está habilitado
+  // y Firestore confirmó el acceso a notificationStates sin errores (evita escrituras fallidas).
+  const handleMarkTaskAsRead = async (taskId: string) => {
+    if (!canFilterReadInformational) return;
+    const cleanId = taskId.trim();
+    if (!isValidNotificationSourceId(cleanId) || markingReadIds[cleanId]) return;
+
+    setReadActionError(null);
+    setMarkingReadIds((prev) => ({ ...prev, [cleanId]: true }));
+    try {
+      const result = await markAsRead({
+        type: 'student_task',
+        sourceId: cleanId,
+      });
+      if (!result.ok) {
+        setReadActionError(
+          'No pudimos guardar el estado de lectura en este momento. La notificación sigue visible.'
+        );
+      }
+    } catch {
+      setReadActionError(
+        'No pudimos guardar el estado de lectura en este momento. La notificación sigue visible.'
+      );
+    } finally {
+      setMarkingReadIds((prev) => {
+        const next = { ...prev };
+        delete next[cleanId];
+        return next;
+      });
+    }
+  };
+
+  // Al seleccionar "Ver tarea", marca como leída solo si la persistencia está confirmada sin errores
+  const handleOpenStudentTask = (taskId: string) => {
+    if (role !== 'student') return;
+    if (canFilterReadInformational && isValidNotificationSourceId(taskId)) {
+      void markAsRead({
+        type: 'student_task',
+        sourceId: taskId.trim(),
+      });
+    }
+    props.onNavigate('/student/tasks');
+  };
+
   const totalNotifications =
-    activePendingBookings.length + (role === 'student' ? studentTasks.length : 0);
+    activePendingBookings.length + (role === 'student' ? visibleStudentTasks.length : 0);
 
   return (
     <section
       id={id}
       aria-labelledby={`${id || 'notification-center'}-title`}
-      className="bg-white rounded-[24px] p-5 sm:p-6 shadow-xs border border-slate-100 mt-2 space-y-4"
+      className="mk-panel-card-compact bg-white shadow-xs border border-slate-100 space-y-3.5"
     >
       {/* Cabecera reutilizando identidad visual del bloque original */}
-      <div className="flex items-center gap-4 sm:gap-5">
-        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#FFF5DB] text-[#FFB800] flex items-center justify-center shrink-0">
-          <Megaphone className="w-6 h-6 sm:w-7 sm:h-7 text-[#00537A] stroke-[2]" />
+      <div className="flex items-center gap-3.5 sm:gap-4">
+        <div className="w-11 h-11 rounded-xl bg-[#FFF5DB] text-[#FFB800] flex items-center justify-center shrink-0">
+          <Megaphone className="w-5 h-5 text-[#00537A] stroke-[2]" />
         </div>
 
-        <div className="hidden sm:block w-px h-10 bg-slate-200 shrink-0" />
+        <div className="hidden sm:block w-px h-8 bg-slate-200 shrink-0" />
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <h4
               id={`${id || 'notification-center'}-title`}
-              className="font-parkinsans font-bold text-base sm:text-lg text-[#00537A]"
+              className="font-parkinsans mk-title-card font-bold text-[#00537A]"
               style={{ fontFamily: "'Parkinsans', sans-serif" }}
             >
               Noticias o recordatorios importantes
             </h4>
             {!loading && totalNotifications > 0 && (
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-[#FFEAA7] text-[#7A5A00] border border-[#FFB800]/40">
+              <span className="px-2 py-0.5 rounded-full text-[12px] font-extrabold bg-[#FFEAA7] text-[#7A5A00] border border-[#FFB800]/40">
                 {totalNotifications}
               </span>
             )}
           </div>
           <p
-            className="font-siemreap text-slate-500 text-xs sm:text-sm mt-0.5"
+            className="font-siemreap mk-text-secondary text-slate-500 mt-0.5"
             style={{ fontFamily: "'Siemreap', sans-serif" }}
           >
             {role === 'teacher'
@@ -277,23 +440,33 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
         </div>
       </div>
 
+      {/* Aviso no bloqueante ante error puntual al persistir lectura */}
+      {readActionError && (
+        <div className="flex items-start gap-2 text-[12px] text-amber-900 bg-amber-50/80 border border-amber-200/80 rounded-xl px-3.5 py-2.5">
+          <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <span>{readActionError}</span>
+        </div>
+      )}
+
       {/* Contenido dinámico */}
       {loading ? (
-        <div className="flex items-center gap-2.5 text-slate-500 text-xs sm:text-sm bg-slate-50/80 border border-slate-100 rounded-2xl px-4 py-3.5">
+        <div className="flex items-center gap-2.5 text-slate-500 mk-text-secondary bg-slate-50/80 border border-slate-100 rounded-xl px-4 py-3">
           <Loader2 className="w-4 h-4 animate-spin text-[#00537A] shrink-0" />
           <span>Cargando recordatorios...</span>
         </div>
       ) : totalNotifications === 0 ? (
-        <div className="bg-slate-50/70 border border-slate-100 rounded-2xl px-4 py-4 text-center sm:text-left">
+        <div className="bg-slate-50/70 border border-slate-100 rounded-xl px-4 py-3 text-center sm:text-left">
           <p
-            className="font-siemreap text-slate-600 text-xs sm:text-sm"
+            className="font-siemreap mk-text-secondary text-slate-600"
             style={{ fontFamily: "'Siemreap', sans-serif" }}
           >
-            No tenés notificaciones pendientes
+            {canFilterReadInformational && readStudentTasks.length > 0
+              ? 'No tenés notificaciones pendientes. Podés consultar las leídas desde la campana.'
+              : 'No tenés notificaciones pendientes'}
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {/* 1. AVISOS PRIORITARIOS: PAGOS PENDIENTES DE CONFIRMACIÓN */}
           {role === 'teacher' &&
             activePendingBookings.map(({ booking, expiresAtMs }) => {
@@ -306,29 +479,30 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
               return (
                 <article
                   key={`teacher-pending-${bookingId}`}
-                  className="bg-amber-50/55 border border-amber-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5"
+                  id={`teacher-notification-booking-${bookingId}`}
+                  className="bg-amber-50/55 border border-amber-200/80 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
                         <CreditCard className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                         <span>Pago pendiente de confirmación</span>
                       </span>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white text-amber-900 border border-amber-200/80">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] font-semibold bg-white text-amber-900 border border-amber-200/80">
                         <Clock className="w-3 h-3 text-amber-700 shrink-0" />
                         <span>{formatRemainingTime(expiresAtMs, nowMs)}</span>
                       </span>
                     </div>
 
                     <p
-                      className="font-parkinsans text-sm sm:text-base font-bold text-slate-900 truncate"
+                      className="font-parkinsans mk-title-card font-bold text-slate-900 truncate"
                       style={{ fontFamily: "'Parkinsans', sans-serif" }}
                     >
                       {studentName} · Abono {formatBookingMonth(booking.month)}
                     </p>
 
                     <div
-                      className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 font-siemreap"
+                      className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mk-text-secondary text-slate-600 font-siemreap"
                       style={{ fontFamily: "'Siemreap', sans-serif" }}
                     >
                       <span>
@@ -359,7 +533,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                         }
                         props.onConfirmPayment(booking);
                       }}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white text-xs sm:text-sm font-bold shadow-2xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                      className="mk-btn w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-full bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white font-bold shadow-2xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                     >
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span>Confirmar pago</span>
@@ -385,30 +559,31 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
               return (
                 <article
                   key={`student-pending-${bookingId}`}
-                  className="bg-amber-50/55 border border-amber-200/80 rounded-2xl p-4 space-y-3"
+                  id={`student-notification-booking-${bookingId}`}
+                  className="bg-amber-50/55 border border-amber-200/80 rounded-2xl p-3.5 sm:p-4 space-y-2.5"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-                    <div className="space-y-1.5 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
                           <CreditCard className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                           <span>Pago pendiente de confirmación</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white text-amber-900 border border-amber-200/80">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] font-semibold bg-white text-amber-900 border border-amber-200/80">
                           <Clock className="w-3 h-3 text-amber-700 shrink-0" />
                           <span>{formatRemainingTime(expiresAtMs, nowMs)}</span>
                         </span>
                       </div>
 
                       <p
-                        className="font-parkinsans text-sm sm:text-base font-bold text-slate-900"
+                        className="font-parkinsans mk-title-card font-bold text-slate-900"
                         style={{ fontFamily: "'Parkinsans', sans-serif" }}
                       >
                         Abono {formatBookingMonth(booking.month)} · Prof. {teacherName}
                       </p>
 
                       <div
-                        className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 font-siemreap"
+                        className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mk-text-secondary text-slate-600 font-siemreap"
                         style={{ fontFamily: "'Siemreap', sans-serif" }}
                       >
                         <span>
@@ -425,7 +600,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                         </span>
                       </div>
 
-                      <p className="text-[11px] sm:text-xs text-amber-900/90">
+                      <p className="text-[12px] text-amber-900/90 leading-snug">
                         Tu reserva tiene un pago pendiente de confirmación. Si ya realizaste la
                         transferencia, aguardá a que tu profesor/a confirme la acreditación.
                       </p>
@@ -433,15 +608,15 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                   </div>
 
                   {/* Datos bancarios del profesor (solo si están registrados y autorizados) */}
-                  <div className="bg-white/90 border border-amber-200/70 rounded-xl p-3 sm:p-3.5">
+                  <div className="bg-white/90 border border-amber-200/70 rounded-xl p-3">
                     {isBankLoading ? (
-                      <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <div className="flex items-center gap-2 text-[12px] text-slate-500">
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00537A] shrink-0" />
                         <span>Consultando datos bancarios para la transferencia...</span>
                       </div>
                     ) : bankDetails ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 text-xs flex-1 min-w-0">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 text-[12px] sm:text-[13px] flex-1 min-w-0">
                           <div className="min-w-0">
                             <span className="block text-[11px] font-semibold text-slate-500">
                               Titular
@@ -462,7 +637,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                             <span className="block text-[11px] font-semibold text-slate-500">
                               CBU / CVU
                             </span>
-                            <span className="font-mono text-[11px] sm:text-xs font-semibold text-slate-800 break-all">
+                            <span className="font-mono text-[12px] font-semibold text-slate-800 break-all">
                               {bankDetails.cbuCvu || 'No informado'}
                             </span>
                           </div>
@@ -472,7 +647,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                           <button
                             type="button"
                             onClick={() => handleCopyAlias(bookingId, validAlias)}
-                            className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                            className={`mk-btn w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-full font-bold transition-all cursor-pointer shrink-0 ${
                               isCopied
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-[#00537A] hover:bg-[#004262] active:scale-95 text-white'
@@ -493,7 +668,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                         )}
                       </div>
                     ) : (
-                      <div className="flex items-start gap-2 text-xs text-slate-600">
+                      <div className="flex items-start gap-2 text-[12px] sm:text-[13px] text-slate-600">
                         <Info className="w-4 h-4 text-[#00537A] shrink-0 mt-0.5" />
                         <span>
                           Los datos bancarios del profesor no están disponibles para consulta en
@@ -509,36 +684,37 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
 
           {/* 2. TAREAS Y MATERIALES ASIGNADOS AL ALUMNO */}
           {role === 'student' &&
-            studentTasks.map(({ task, createdAtMs }) => {
+            visibleStudentTasks.map(({ task, createdAtMs, isRead }) => {
               const publishedDate = formatDateOnlyAR(createdAtMs);
+              const isMarkingThisTask = Boolean(markingReadIds[task.id]);
 
               return (
                 <article
                   key={`student-task-${task.id}`}
-                  className="bg-slate-50/75 border border-slate-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="bg-slate-50/75 border border-slate-200/80 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="space-y-1 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#E8F3F8] text-[#00537A]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-[#E8F3F8] text-[#00537A]">
                         <BookOpen className="w-3.5 h-3.5 shrink-0" />
                         <span>Tareas y Materiales</span>
                       </span>
                       {publishedDate && (
-                        <span className="text-[11px] text-slate-500 font-medium">
+                        <span className="text-[12px] text-slate-500 font-medium">
                           Publicado el {publishedDate}
                         </span>
                       )}
                     </div>
 
                     <p
-                      className="font-parkinsans text-sm sm:text-base font-bold text-slate-900 truncate"
+                      className="font-parkinsans mk-title-card font-bold text-slate-900 truncate"
                       style={{ fontFamily: "'Parkinsans', sans-serif" }}
                     >
                       {task.title}
                     </p>
 
                     <div
-                      className="flex items-center gap-1.5 text-xs text-slate-600 font-siemreap"
+                      className="flex items-center gap-1.5 mk-text-secondary text-slate-600 font-siemreap"
                       style={{ fontFamily: "'Siemreap', sans-serif" }}
                     >
                       <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -549,11 +725,27 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                     </div>
                   </div>
 
-                  <div className="flex items-center sm:justify-end shrink-0">
+                  <div className="flex items-center sm:justify-end gap-2 shrink-0">
+                    {canFilterReadInformational && !isRead && (
+                      <button
+                        type="button"
+                        disabled={isMarkingThisTask}
+                        onClick={() => void handleMarkTaskAsRead(task.id)}
+                        className="mk-btn w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-full bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 active:scale-95 font-semibold transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {isMarkingThisTask ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>Marcar como leída</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => props.onNavigate('/student/tasks')}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-white hover:bg-[#E8F3F8] text-[#00537A] border border-[#00537A]/20 active:scale-95 text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap"
+                      onClick={() => handleOpenStudentTask(task.id)}
+                      className="mk-btn w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-full bg-white hover:bg-[#E8F3F8] text-[#00537A] border border-[#00537A]/20 active:scale-95 font-bold transition-all cursor-pointer whitespace-nowrap"
                     >
                       <span>Ver tarea</span>
                       <ArrowRight className="w-3.5 h-3.5 shrink-0" />

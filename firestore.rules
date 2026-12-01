@@ -115,6 +115,68 @@ service cloud.firestore {
                        )
                      );
       }
+
+      // Subcolección privada para el estado de lectura de notificaciones del usuario (Fase 1)
+      // Acceso estrictamente restringido al propio usuario activo titular.
+      // Solo almacena metadatos mínimos de lectura para notificaciones informativas (nunca datos bancarios ni importes).
+      match /notificationStates/{notificationId} {
+        // Lectura y suscripción en tiempo real exclusivamente por el propio usuario activo titular
+        allow read: if isSignedIn()
+                    && request.auth.uid == userId
+                    && isActiveUser();
+
+        // Creación idempotente de estado de lectura exclusivamente por el propio usuario activo titular
+        allow create: if isSignedIn()
+                      && request.auth.uid == userId
+                      && isActiveUser()
+                      && request.resource.data.keys().hasOnly(['read', 'readAt', 'type', 'sourceId'])
+                      && request.resource.data.keys().hasAll(['read', 'readAt', 'type', 'sourceId'])
+                      && request.resource.data.read == true
+                      && request.resource.data.readAt == request.time
+                      && request.resource.data.sourceId is string
+                      && request.resource.data.sourceId.matches('^[A-Za-z0-9._-]{1,128}$')
+                      && (
+                        (
+                          currentUserData().get('role', '') == 'student'
+                          && request.resource.data.type in ['student_task', 'student_booking_history']
+                        )
+                        ||
+                        (
+                          currentUserData().get('role', '') == 'teacher'
+                          && request.resource.data.type in ['teacher_booking_history']
+                        )
+                      )
+                      && notificationId == request.resource.data.type + ':' + request.resource.data.sourceId;
+
+        // Actualización idempotente (p. ej. reescritura concurrente desde múltiples dispositivos):
+        // Mantiene inmutables type y sourceId, exige read == true y readAt == request.time
+        allow update: if isSignedIn()
+                      && request.auth.uid == userId
+                      && isActiveUser()
+                      && request.resource.data.keys().hasOnly(['read', 'readAt', 'type', 'sourceId'])
+                      && request.resource.data.keys().hasAll(['read', 'readAt', 'type', 'sourceId'])
+                      && request.resource.data.read == true
+                      && request.resource.data.readAt == request.time
+                      && request.resource.data.type == resource.data.type
+                      && request.resource.data.sourceId == resource.data.sourceId
+                      && request.resource.data.sourceId is string
+                      && request.resource.data.sourceId.matches('^[A-Za-z0-9._-]{1,128}$')
+                      && (
+                        (
+                          currentUserData().get('role', '') == 'student'
+                          && request.resource.data.type in ['student_task', 'student_booking_history']
+                        )
+                        ||
+                        (
+                          currentUserData().get('role', '') == 'teacher'
+                          && request.resource.data.type in ['teacher_booking_history']
+                        )
+                      )
+                      && notificationId == request.resource.data.type + ':' + request.resource.data.sourceId;
+
+        // Prohibir eliminación desde el cliente para preservar la integridad del historial de lectura
+        allow delete: if false;
+      }
     }
 
     // Reglas para la colección de disponibilidad de profesores (teacherAvailability)
