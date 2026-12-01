@@ -5,7 +5,6 @@ import {
   Folder,
   LogOut,
   User,
-  Bell,
   Menu,
   ChevronDown,
   Compass,
@@ -14,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { subscribeToUserSupportCount } from '../../services/supportService';
+import { NotificationBellMenu } from '../shared/NotificationBellMenu';
 
 export interface StudentLayoutProps {
   children: React.ReactNode;
@@ -52,7 +52,7 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
   return (
     <div
       id="student-dashboard-container"
-      className="min-h-screen bg-[#F0F4F8] flex flex-col justify-between relative overflow-x-hidden selection:bg-[#FFB800]/30 selection:text-[#00537A]"
+      className="mk-panel-scope min-h-screen bg-[#F0F4F8] flex flex-col justify-between relative overflow-x-hidden selection:bg-[#FFB800]/30 selection:text-[#00537A]"
     >
       {/* Elementos ambientales decorativos de fondo (identidad MusicKids) */}
       <div className="absolute inset-0 pointer-events-none select-none overflow-hidden z-0">
@@ -93,13 +93,13 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
       {/* HEADER SUPERIOR */}
       <header
         id="student-dashboard-header"
-        className="w-full max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6 pt-5 pb-3 flex items-center justify-between relative z-20"
+        className="mk-panel-container mk-panel-header px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-2 relative z-20"
       >
         {/* Bloque Izquierdo: Logotipo MusicKids + Menú + Saludo */}
-        <div className="flex items-center gap-3 sm:gap-6">
+        <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
           <div
             id="navbar-brand"
-            className="flex items-center gap-1 cursor-pointer group select-none"
+            className="flex items-center gap-1 cursor-pointer group select-none shrink-0"
             onClick={() => onNavigate('/')}
             title="Ir al inicio"
           >
@@ -127,16 +127,16 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
             type="button"
             id="toggle-sidebar-btn"
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className="p-2 rounded-xl text-slate-700 hover:bg-white/80 hover:text-[#00537A] transition-colors cursor-pointer"
+            className="mk-icon-btn inline-flex items-center justify-center rounded-xl text-slate-700 hover:bg-white/80 hover:text-[#00537A] transition-colors cursor-pointer shrink-0"
             aria-label={isSidebarCollapsed ? 'Expandir menú lateral' : 'Colapsar menú lateral'}
             title={isSidebarCollapsed ? 'Expandir menú lateral' : 'Colapsar menú lateral'}
           >
-            <Menu className="w-6 h-6 stroke-[2]" />
+            <Menu className="w-5 h-5 stroke-[2]" />
           </button>
 
           <h1
             id="student-greeting-heading"
-            className="font-parkinsans text-xl sm:text-2xl font-bold text-slate-900 tracking-tight select-none hidden xs:block"
+            className="font-parkinsans text-base sm:text-lg font-bold text-slate-900 tracking-tight select-none hidden xs:block truncate"
             style={{ fontFamily: "'Parkinsans', sans-serif" }}
           >
             ¡Hola, {userProfile?.name ? userProfile.name.split(' ')[0] : 'Alumno'}!
@@ -144,19 +144,13 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
         </div>
 
         {/* Bloque Derecho: Notificaciones + Perfil del Alumno */}
-        <div className="flex items-center gap-3 sm:gap-4 relative">
-          <button
-            type="button"
-            id="student-notifications-btn"
-            onClick={() => onNavigate('/student/support')}
-            className="p-2.5 rounded-full text-slate-700 hover:text-[#00537A] hover:bg-white/80 transition-colors cursor-pointer relative"
-            title="Notificaciones y Soporte"
-          >
-            <Bell className="w-5 h-5 stroke-[2]" />
-            {unreadSupportCount > 0 && (
-              <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-[#FFB800] rounded-full ring-2 ring-white" />
-            )}
-          </button>
+        <div className="flex items-center gap-2 sm:gap-3 relative shrink-0">
+          <NotificationBellMenu
+            role="student"
+            buttonId="student-notifications-btn"
+            isOnDashboard={activeSection === 'dashboard'}
+            onNavigate={onNavigate}
+          />
 
           {/* Área de Perfil del Alumno */}
           <div className="relative">
@@ -164,15 +158,15 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
               type="button"
               id="student-profile-capsule"
               onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-              className="flex items-center gap-2.5 bg-white border border-slate-200/90 rounded-full px-3.5 sm:px-4 py-1.5 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer select-none"
+              className="min-h-[44px] sm:min-h-[36px] flex items-center gap-2 bg-white border border-slate-200/90 rounded-full px-3 sm:px-3.5 py-1 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer select-none"
             >
-              <div className="w-6 h-6 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
+              <div className="w-5 h-5 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
                 <User className="w-3.5 h-3.5" />
               </div>
-              <span className="text-xs sm:text-sm font-semibold text-slate-800 max-w-[120px] sm:max-w-[180px] truncate">
+              <span className="text-[13px] sm:text-sm font-semibold text-slate-800 max-w-[110px] sm:max-w-[170px] truncate">
                 {userProfile?.name || 'Alumno'}
               </span>
-              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </button>
 
             {profileDropdownOpen && (
@@ -183,14 +177,14 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
                 />
                 <div
                   id="student-profile-dropdown"
-                  className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-lg border border-slate-100 py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
+                  className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-lg border border-slate-100 py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
                 >
-                  <div className="px-4 py-2 border-b border-slate-100">
-                    <p className="text-xs text-slate-500 font-medium">Conectado como</p>
+                  <div className="px-3.5 py-2 border-b border-slate-100">
+                    <p className="text-[12px] text-slate-500 font-medium">Conectado como</p>
                     <p className="text-sm font-bold text-slate-900 truncate">
                       {userProfile?.name || 'Alumno'}
                     </p>
-                    <p className="text-xs text-slate-500 truncate">{user?.email}</p>
+                    <p className="text-[12px] text-slate-500 truncate">{user?.email}</p>
                   </div>
                   <button
                     type="button"
@@ -199,7 +193,7 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
                       setProfileDropdownOpen(false);
                       onNavigate('/student/profile');
                     }}
-                    className="w-full px-4 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                    className="w-full min-h-[44px] sm:min-h-[34px] px-3.5 py-2 text-left text-[13px] font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                   >
                     <User className="w-3.5 h-3.5 text-slate-400" />
                     Mi perfil
@@ -210,7 +204,7 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
                       setProfileDropdownOpen(false);
                       handleLogout();
                     }}
-                    className="w-full px-4 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                    className="w-full min-h-[44px] sm:min-h-[34px] px-3.5 py-2 text-left text-[13px] font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5 text-rose-500" />
                     Cerrar sesión
@@ -223,17 +217,17 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
       </header>
 
       {/* CONTENIDO PRINCIPAL (SIDEBAR + CONTENIDO DE PÁGINA) */}
-      <div className="flex-1 w-full max-w-[1680px] mx-auto px-4 sm:px-5 lg:px-6 py-4 sm:py-5 relative z-10 flex flex-col lg:flex-row gap-4 lg:gap-5 items-start">
-        {/* SIDEBAR DEL ALUMNO */}
+      <div className="flex-1 mk-panel-container mk-panel-body px-4 sm:px-5 lg:px-6 relative z-10 flex flex-col lg:flex-row items-start">
+        {/* SIDEBAR DEL ALUMNO (Expanded 228px vs Collapsed 64px) */}
         <aside
           id="student-sidebar"
           aria-expanded={!isSidebarCollapsed}
           className={`flex flex-col justify-between ${
-            isSidebarCollapsed ? 'w-20 px-2.5 py-5' : 'w-full lg:w-64 p-5'
-          } bg-white rounded-[28px] sm:rounded-[32px] shadow-sm border border-slate-100/90 shrink-0 lg:min-h-[580px] self-stretch transition-all duration-200 ease-in-out`}
+            isSidebarCollapsed ? 'mk-sidebar-collapsed' : 'mk-sidebar w-full'
+          } bg-white shadow-sm border border-slate-100/90 shrink-0 self-stretch transition-all duration-200 ease-in-out`}
         >
           {/* Navegación Superior */}
-          <nav className="space-y-2 select-none">
+          <nav className="space-y-1 select-none">
             {/* 1. Panel */}
             <button
               type="button"
@@ -242,19 +236,19 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
               aria-label="Panel"
               onClick={() => onNavigate('/student/dashboard')}
               className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center p-3' : 'gap-3.5 px-4 py-3'
-              } rounded-2xl ${
+                isSidebarCollapsed ? 'mk-sidebar-item-collapsed' : 'mk-sidebar-item'
+              } ${
                 activeSection === 'dashboard'
                   ? 'bg-[#E8F3F8] text-[#00537A] font-bold'
                   : 'text-slate-700 hover:bg-slate-50 hover:text-[#00537A] font-semibold'
-              } text-sm cursor-pointer transition-colors text-left`}
+              } cursor-pointer transition-colors text-left`}
             >
               <Home
-                className={`w-5 h-5 ${
+                className={`mk-sidebar-icon ${
                   activeSection === 'dashboard' ? 'text-[#00537A]' : 'text-slate-500'
-                } shrink-0`}
+                }`}
               />
-              {!isSidebarCollapsed && <span>Panel</span>}
+              {!isSidebarCollapsed && <span className="truncate">Panel</span>}
             </button>
 
             {/* 2. Buscar profesores */}
@@ -265,19 +259,19 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
               aria-label="Buscar profesores"
               onClick={() => onNavigate('/student/teachers')}
               className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center p-3' : 'gap-3.5 px-4 py-3'
-              } rounded-2xl ${
+                isSidebarCollapsed ? 'mk-sidebar-item-collapsed' : 'mk-sidebar-item'
+              } ${
                 activeSection === 'teachers'
                   ? 'bg-[#E8F3F8] text-[#00537A] font-bold'
                   : 'text-slate-700 hover:bg-slate-50 hover:text-[#00537A] font-semibold'
-              } text-sm cursor-pointer transition-colors text-left`}
+              } cursor-pointer transition-colors text-left`}
             >
               <Compass
-                className={`w-5 h-5 ${
+                className={`mk-sidebar-icon ${
                   activeSection === 'teachers' ? 'text-[#00537A]' : 'text-slate-500'
-                } shrink-0`}
+                }`}
               />
-              {!isSidebarCollapsed && <span>Buscar profesores</span>}
+              {!isSidebarCollapsed && <span className="truncate">Buscar profesores</span>}
             </button>
 
             {/* 4. Tareas y Materiales */}
@@ -288,19 +282,19 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
               aria-label="Tareas y Materiales"
               onClick={() => onNavigate('/student/tasks')}
               className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center p-3' : 'gap-3.5 px-4 py-3'
-              } rounded-2xl ${
+                isSidebarCollapsed ? 'mk-sidebar-item-collapsed' : 'mk-sidebar-item'
+              } ${
                 activeSection === 'tasks' || activeSection === 'materials'
                   ? 'bg-[#E8F3F8] text-[#00537A] font-bold'
                   : 'text-slate-700 hover:bg-slate-50 hover:text-[#00537A] font-semibold'
-              } text-sm cursor-pointer transition-colors text-left`}
+              } cursor-pointer transition-colors text-left`}
             >
               <BookOpen
-                className={`w-5 h-5 ${
+                className={`mk-sidebar-icon ${
                   activeSection === 'tasks' || activeSection === 'materials' ? 'text-[#00537A]' : 'text-slate-500'
-                } shrink-0`}
+                }`}
               />
-              {!isSidebarCollapsed && <span>Tareas y Materiales</span>}
+              {!isSidebarCollapsed && <span className="truncate">Tareas y Materiales</span>}
             </button>
 
             {/* 6. Soporte Técnico */}
@@ -311,23 +305,23 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
               aria-label="Soporte técnico"
               onClick={() => onNavigate('/student/support')}
               className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center p-3' : 'justify-between px-4 py-3'
-              } rounded-2xl ${
+                isSidebarCollapsed ? 'mk-sidebar-item-collapsed' : 'mk-sidebar-item justify-between'
+              } ${
                 activeSection === 'support'
                   ? 'bg-[#E8F3F8] text-[#00537A] font-bold'
                   : 'text-slate-700 hover:bg-slate-50 hover:text-[#00537A] font-semibold'
-              } text-sm cursor-pointer transition-colors text-left`}
+              } cursor-pointer transition-colors text-left`}
             >
-              <div className={`flex items-center ${isSidebarCollapsed ? 'justify-center' : 'gap-3.5'}`}>
+              <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
                 <Headphones
-                  className={`w-5 h-5 ${
+                  className={`mk-sidebar-icon ${
                     activeSection === 'support' ? 'text-[#00537A]' : 'text-slate-500'
-                  } shrink-0`}
+                  }`}
                 />
-                {!isSidebarCollapsed && <span>Soporte técnico</span>}
+                {!isSidebarCollapsed && <span className="truncate">Soporte técnico</span>}
               </div>
               {unreadSupportCount > 0 && !isSidebarCollapsed && (
-                <span className="bg-[#FFB800] text-[#7A5A00] text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-2xs">
+                <span className="bg-[#FFB800] text-[#7A5A00] text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-2xs shrink-0">
                   {unreadSupportCount}
                 </span>
               )}
@@ -335,7 +329,7 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
           </nav>
 
           {/* Navegación Inferior: Cerrar sesión */}
-          <div className="pt-6 border-t border-slate-100 mt-6 lg:mt-auto">
+          <div className="pt-3.5 border-t border-slate-100 mt-4 lg:mt-auto">
             <button
               type="button"
               id="sidebar-logout-btn"
@@ -343,23 +337,23 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
               title="Cerrar sesión"
               aria-label="Cerrar sesión"
               className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center p-3' : 'gap-3.5 px-4 py-3'
-              } rounded-2xl text-slate-700 hover:text-rose-600 hover:bg-rose-50/60 font-semibold text-sm transition-colors cursor-pointer`}
+                isSidebarCollapsed ? 'mk-sidebar-item-collapsed' : 'mk-sidebar-item'
+              } text-slate-700 hover:text-rose-600 hover:bg-rose-50/60 font-semibold transition-colors cursor-pointer`}
             >
-              <LogOut className="w-5 h-5 text-slate-500 shrink-0" />
-              {!isSidebarCollapsed && <span>Cerrar sesión</span>}
+              <LogOut className="mk-sidebar-icon text-slate-500" />
+              {!isSidebarCollapsed && <span className="truncate">Cerrar sesión</span>}
             </button>
           </div>
         </aside>
 
         {/* CONTENIDO CENTRAL */}
-        <main className="flex-1 min-w-0 w-full flex flex-col gap-6 transition-all duration-200 ease-in-out">
+        <main className="flex-1 min-w-0 w-full flex flex-col mk-panel-main transition-all duration-200 ease-in-out">
           {children}
         </main>
       </div>
 
       {/* Espaciado inferior de balance */}
-      <footer className="w-full py-4 shrink-0" />
+      <footer className="w-full py-3 shrink-0" />
     </div>
   );
 };

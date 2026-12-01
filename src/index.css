@@ -11,3 +11,287 @@
     font-family: 'Siemreap', sans-serif;
   }
 }
+
+@layer components {
+  /* Tokens visuales exclusivos para paneles internos (Profesor, Alumno, Administrador) */
+  .mk-panel-scope {
+    --mk-panel-max-w: 1480px;
+    --mk-admin-max-w: 1360px;
+    --mk-sidebar-w: 228px;
+    --mk-sidebar-collapsed-w: 64px;
+    --mk-sidebar-icon: 18px;
+    --mk-title-main: 1.75rem;      /* 28px */
+    --mk-title-section: 1.25rem;   /* 20px */
+    --mk-title-card: 1rem;         /* 16px */
+    --mk-text-primary: 0.875rem;   /* 14px */
+    --mk-text-secondary: 0.8125rem;/* 13px */
+    --mk-text-caption: 0.75rem;    /* 12px */
+    --mk-text-button: 0.875rem;    /* 14px */
+    --mk-lesson-icon-box: 48px;
+    --mk-lesson-icon: 24px;
+    --mk-pad-container: 20px;
+    --mk-pad-container-lg: 24px;
+    --mk-pad-lesson: 18px;
+    --mk-gap-section: 16px;
+    --mk-gap-section-lg: 20px;
+    --mk-radius-panel: 24px;
+    --mk-radius-card: 20px;
+    --mk-radius-control: 12px;
+  }
+
+  /* Contenedores de ancho máximo */
+  .mk-panel-container {
+    width: 100%;
+    max-width: var(--mk-panel-max-w);
+    margin-inline: auto;
+  }
+
+  .mk-admin-container {
+    width: 100%;
+    max-width: var(--mk-admin-max-w);
+    margin-inline: auto;
+  }
+
+  /* Encabezado, cuerpo y columna principal de paneles */
+  .mk-panel-header {
+    padding-top: 14px;
+    padding-bottom: 10px;
+  }
+
+  .mk-panel-body {
+    padding-top: 12px;
+    padding-bottom: 16px;
+    gap: var(--mk-gap-section);
+  }
+
+  .mk-panel-main {
+    gap: var(--mk-gap-section);
+  }
+
+  .mk-section-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mk-gap-section);
+  }
+
+  /* Menú lateral estandarizado */
+  .mk-sidebar {
+    border-radius: var(--mk-radius-panel);
+    padding: 14px;
+  }
+
+  .mk-sidebar-collapsed {
+    width: var(--mk-sidebar-collapsed-w);
+    border-radius: var(--mk-radius-panel);
+    padding: 14px 8px;
+  }
+
+  .mk-sidebar-item {
+    border-radius: 14px;
+    font-size: var(--mk-text-primary);
+    line-height: 1.35;
+    min-height: 44px;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .mk-sidebar-item-collapsed {
+    border-radius: 14px;
+    min-height: 44px;
+    padding: 10px;
+    justify-content: center;
+  }
+
+  .mk-sidebar-icon {
+    width: var(--mk-sidebar-icon);
+    height: var(--mk-sidebar-icon);
+    flex-shrink: 0;
+  }
+
+  /* Jerarquía tipográfica de paneles */
+  .mk-title-main {
+    font-size: 1.5rem;
+    line-height: 1.2;
+  }
+
+  .mk-title-section {
+    font-size: 1.125rem;
+    line-height: 1.25;
+  }
+
+  .mk-title-card {
+    font-size: 0.9375rem;
+    line-height: 1.35;
+  }
+
+  .mk-text-primary {
+    font-size: var(--mk-text-primary);
+    line-height: 1.45;
+  }
+
+  .mk-text-secondary {
+    font-size: var(--mk-text-caption);
+    line-height: 1.45;
+  }
+
+  /* Tarjetas y contenedores */
+  .mk-panel-card {
+    border-radius: var(--mk-radius-panel);
+    padding: 16px;
+  }
+
+  .mk-panel-card-compact {
+    border-radius: var(--mk-radius-card);
+    padding: 16px;
+  }
+
+  .mk-lesson-card {
+    border-radius: var(--mk-radius-card);
+    padding: 16px;
+    gap: 14px;
+  }
+
+  .mk-lesson-icon-box {
+    width: var(--mk-lesson-icon-box);
+    height: var(--mk-lesson-icon-box);
+    border-radius: 14px;
+    flex-shrink: 0;
+  }
+
+  .mk-lesson-icon {
+    width: var(--mk-lesson-icon);
+    height: var(--mk-lesson-icon);
+  }
+
+  .mk-stat-card {
+    border-radius: var(--mk-radius-card);
+    padding: 16px;
+  }
+
+  /* Controles interactivos con áreas táctiles accesibles en móvil (>= 44px) */
+  .mk-btn {
+    font-size: var(--mk-text-button);
+    line-height: 1.25;
+    min-height: 44px;
+    padding: 8px 18px;
+  }
+
+  .mk-btn-compact {
+    font-size: var(--mk-text-secondary);
+    line-height: 1.25;
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+
+  .mk-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .mk-input {
+    border-radius: var(--mk-radius-control);
+    font-size: var(--mk-text-primary);
+    min-height: 44px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .mk-filter-pill {
+    font-size: var(--mk-text-caption);
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+
+  @media (min-width: 640px) {
+    .mk-panel-main,
+    .mk-section-stack {
+      gap: var(--mk-gap-section-lg);
+    }
+
+    .mk-sidebar-item {
+      min-height: 40px;
+      padding: 9px 12px;
+    }
+
+    .mk-sidebar-item-collapsed {
+      min-height: 40px;
+      padding: 9px;
+    }
+
+    .mk-title-main {
+      font-size: var(--mk-title-main);
+    }
+
+    .mk-title-section {
+      font-size: var(--mk-title-section);
+    }
+
+    .mk-title-card {
+      font-size: var(--mk-title-card);
+    }
+
+    .mk-text-secondary {
+      font-size: var(--mk-text-secondary);
+    }
+
+    .mk-panel-card {
+      padding: var(--mk-pad-container);
+    }
+
+    .mk-panel-card-compact,
+    .mk-stat-card {
+      padding: var(--mk-pad-container);
+    }
+
+    .mk-lesson-card {
+      padding: var(--mk-pad-lesson);
+      gap: 16px;
+    }
+
+    .mk-btn {
+      min-height: 38px;
+      padding: 8px 18px;
+    }
+
+    .mk-btn-compact {
+      min-height: 34px;
+      padding: 6px 14px;
+    }
+
+    .mk-icon-btn {
+      min-width: 36px;
+      min-height: 36px;
+    }
+
+    .mk-input {
+      min-height: 38px;
+      padding-top: 7px;
+      padding-bottom: 7px;
+    }
+
+    .mk-filter-pill {
+      min-height: 32px;
+      padding: 5px 12px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .mk-panel-body {
+      gap: var(--mk-gap-section-lg);
+    }
+
+    .mk-sidebar {
+      width: var(--mk-sidebar-w);
+      min-height: 500px;
+    }
+
+    .mk-sidebar-collapsed {
+      min-height: 500px;
+    }
+
+    .mk-panel-card {
+      padding: var(--mk-pad-container-lg);
+    }
+  }
+}
+
