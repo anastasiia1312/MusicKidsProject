@@ -223,7 +223,7 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
           id="student-sidebar"
           aria-expanded={!isSidebarCollapsed}
           className={`flex flex-col justify-between ${
-            isSidebarCollapsed ? 'mk-sidebar-collapsed' : 'mk-sidebar w-full'
+            isSidebarCollapsed ? 'mk-sidebar-collapsed' : 'mk-sidebar w-full lg:w-[var(--mk-sidebar-w)]'
           } bg-white shadow-sm border border-slate-100/90 shrink-0 self-stretch transition-all duration-200 ease-in-out`}
         >
           {/* Navegación Superior */}
