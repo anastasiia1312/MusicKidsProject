@@ -10,12 +10,13 @@ export interface PitchDetectionResult {
   frequency: number; // en Hz
   note: string; // ej. "C", "C#", "D", "G"
   cents: number; // Desviación en cents (-50 a +50, precisión a 0.1 cents)
-  inTune: boolean; // ±6 cents de tolerancia
+  inTune: boolean; // ±5 cents de tolerancia
   tuningStatus: 'very_low' | 'low' | 'in_tune' | 'high' | 'very_high';
 }
 
 export const TUNER_MIN_FREQ = 48; // Hz (margen inferior para A1 = 55 Hz desafinado)
 export const TUNER_MAX_FREQ = 2000; // Hz (margen superior para A6 = 1760 Hz desafinado)
+export const TUNER_IN_TUNE_TOLERANCE_CENTS = 5; // Tolerancia única de afinación (±5 cents)
 export const YIN_DEFAULT_THRESHOLD = 0.15;
 export const YIN_DEFAULT_MIN_RMS = 0.0015;
 
@@ -109,16 +110,16 @@ export function getNoteFromFrequency(frequency: number): PitchDetectionResult | 
   const noteIndex = ((midiNearest % 12) + 12) % 12;
   const noteName = NOTE_STRINGS[noteIndex];
 
-  const inTune = Math.abs(cents) <= 6; // Tolerancia óptima para estabilidad de niños (±6 cents)
+  const inTune = Math.abs(cents) <= TUNER_IN_TUNE_TOLERANCE_CENTS;
 
   let tuningStatus: PitchDetectionResult['tuningStatus'] = 'in_tune';
   if (cents < -20) {
     tuningStatus = 'very_low';
-  } else if (cents < -6) {
+  } else if (cents < -TUNER_IN_TUNE_TOLERANCE_CENTS) {
     tuningStatus = 'low';
   } else if (cents > 20) {
     tuningStatus = 'very_high';
-  } else if (cents > 6) {
+  } else if (cents > TUNER_IN_TUNE_TOLERANCE_CENTS) {
     tuningStatus = 'high';
   }
 

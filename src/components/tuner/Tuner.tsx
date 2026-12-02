@@ -3,8 +3,104 @@ import { Mic, MicOff, AlertCircle } from 'lucide-react';
 import {
   autoCorrelate,
   getNoteFromFrequency,
+  TUNER_IN_TUNE_TOLERANCE_CENTS,
   type PitchDetectionResult,
 } from './tunerPitch';
+
+// Calibración geométrica y angular del dial semicircular de 180° (Etapa 3)
+export const TUNER_MAX_CENTS_DISPLAY = 50;
+export const TUNER_MAX_NEEDLE_ANGLE_DEG = 90;
+export const TUNER_DEGREES_PER_CENT =
+  TUNER_MAX_NEEDLE_ANGLE_DEG / TUNER_MAX_CENTS_DISPLAY; // 1.8° por cent
+
+export const TUNER_DIAL_GEOMETRY = {
+  viewBox: '0 0 200 122',
+  cx: 100,
+  cy: 105,
+  radius: 75,
+  needleLength: 67, // Punta a radio 67 (y = 38 en 0°), dentro del arco base de radio 75
+  pivotRadius: 6,
+} as const;
+
+export function centsToNeedleAngle(cents: number): number {
+  if (!Number.isFinite(cents)) {
+    return 0;
+  }
+  const clamped = Math.max(
+    -TUNER_MAX_CENTS_DISPLAY,
+    Math.min(TUNER_MAX_CENTS_DISPLAY, cents)
+  );
+  const angle = clamped * TUNER_DEGREES_PER_CENT;
+  return Math.round(angle * 1000) / 1000 || 0;
+}
+
+export function polarToDialPoint(
+  radius: number,
+  angleDeg: number,
+  cx: number = TUNER_DIAL_GEOMETRY.cx,
+  cy: number = TUNER_DIAL_GEOMETRY.cy
+): { x: number; y: number } {
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: Math.round((cx + radius * Math.sin(rad)) * 100) / 100,
+    y: Math.round((cy - radius * Math.cos(rad)) * 100) / 100,
+  };
+}
+
+export function describeDialArc(
+  radius: number,
+  startAngleDeg: number,
+  endAngleDeg: number,
+  cx: number = TUNER_DIAL_GEOMETRY.cx,
+  cy: number = TUNER_DIAL_GEOMETRY.cy
+): string {
+  const start = polarToDialPoint(radius, startAngleDeg, cx, cy);
+  const end = polarToDialPoint(radius, endAngleDeg, cx, cy);
+  const largeArcFlag = Math.abs(endAngleDeg - startAngleDeg) > 180 ? 1 : 0;
+  const sweepFlag = endAngleDeg >= startAngleDeg ? 1 : 0;
+  return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArcFlag} ${sweepFlag} ${end.x} ${end.y}`;
+}
+
+export function formatFrequencyAndCents(
+  frequency: number,
+  cents: number
+): string {
+  const safeFreq = Number.isFinite(frequency) ? frequency : 0;
+  const safeCents = Number.isFinite(cents) ? cents : 0;
+  const normalizedCents = Math.abs(safeCents) < 0.05 ? 0 : safeCents;
+  const sign = normalizedCents > 0 ? '+' : '';
+  return `${safeFreq.toFixed(1)} Hz · ${sign}${normalizedCents.toFixed(1)} cents`;
+}
+
+const DIAL_BASE_ARC_PATH = describeDialArc(
+  TUNER_DIAL_GEOMETRY.radius,
+  -TUNER_MAX_NEEDLE_ANGLE_DEG,
+  TUNER_MAX_NEEDLE_ANGLE_DEG
+);
+
+const DIAL_GREEN_ZONE_PATH = describeDialArc(
+  TUNER_DIAL_GEOMETRY.radius,
+  centsToNeedleAngle(-TUNER_IN_TUNE_TOLERANCE_CENTS),
+  centsToNeedleAngle(TUNER_IN_TUNE_TOLERANCE_CENTS)
+);
+
+const DIAL_TICKS = (
+  [
+    { cents: -50, outerR: 81, innerR: 69, stroke: '#94A3B8', strokeWidth: 2 },
+    { cents: -25, outerR: 80, innerR: 70, stroke: '#CBD5E1', strokeWidth: 1.5 },
+    { cents: 0, outerR: 81, innerR: 69, stroke: '#10B981', strokeWidth: 2.5 },
+    { cents: 25, outerR: 80, innerR: 70, stroke: '#CBD5E1', strokeWidth: 1.5 },
+    { cents: 50, outerR: 81, innerR: 69, stroke: '#94A3B8', strokeWidth: 2 },
+  ] as const
+).map((tick) => {
+  const angle = centsToNeedleAngle(tick.cents);
+  return {
+    ...tick,
+    angle,
+    outer: polarToDialPoint(tick.outerR, angle),
+    inner: polarToDialPoint(tick.innerR, angle),
+  };
+});
 
 // Parámetros de estabilización y transición continua entre notas (Etapa 2)
 export const STABILIZATION_WINDOW_SIZE = 5;
@@ -845,17 +941,22 @@ export const Tuner: React.FC = () => {
 
   // Medición a renderizar: la detección activa en tiempo real o la última medición válida congelada
   const displayedResult = currentDetection || lastValidDetection;
-  const isShowingLastReading = isActive && Boolean(displayedResult) && !hasAudioSignal;
+  const isShowingLastReading =
+    isActive && Boolean(displayedResult) && !hasAudioSignal;
 
-  // Posición del punto indicador en la barra (-50 cents a +50 cents)
-  // Conserva la posición exacta de la aguja incluso durante el silencio
-  const cents = displayedResult?.cents ?? 0;
-  const clampedCents = Math.max(-50, Math.min(50, cents));
-  const indicatorPercent = 50 + (clampedCents / 50) * 45;
+  // Ángulo calibrado de la aguja sobre el semicírculo de 180°:
+  // angle = clamp(cents, -50, 50) * 1.8 (-90° en -50 cents, 0° en 0 cents, +90° en +50 cents)
+  const needleAngle =
+    isActive && displayedResult
+      ? centsToNeedleAngle(displayedResult.cents)
+      : 0;
 
-  // Ángulo de la aguja: de -60° (-50 cents) a +60° (+50 cents)
-  const centsValue = displayedResult?.cents ?? 0;
-  const needleAngle = Math.max(-60, Math.min(60, (centsValue / 50) * 60));
+  const needleColor =
+    !isActive || !displayedResult
+      ? '#94A3B8'
+      : displayedResult.inTune
+      ? '#10B981'
+      : '#F59E0B';
 
   return (
     <div
@@ -917,81 +1018,78 @@ export const Tuner: React.FC = () => {
         {/* Dial de Aguja Semicircular */}
         <div className="relative w-full max-w-[240px] flex flex-col items-center">
           <svg
-            viewBox="0 0 200 115"
+            id="tuner-dial-svg"
+            viewBox={TUNER_DIAL_GEOMETRY.viewBox}
             className="w-full overflow-visible select-none"
           >
-            {/* Arco base */}
+            {/* Arco base semicircular exacto: centro (100, 105), radio 75, -90° a +90° */}
             <path
-              d="M 25 105 A 75 75 0 0 1 175 105"
+              id="tuner-base-arc"
+              d={DIAL_BASE_ARC_PATH}
               fill="none"
               stroke="#E2E8F0"
               strokeWidth="4"
               strokeLinecap="round"
             />
 
-            {/* Zona afinada central verde */}
+            {/* Zona afinada central verde: exactamente -5 a +5 cents (-9° a +9°) sobre el mismo arco */}
             <path
-              d="M 88 32 A 75 75 0 0 1 112 32"
+              id="tuner-green-zone"
+              d={DIAL_GREEN_ZONE_PATH}
               fill="none"
               stroke="#10B981"
               strokeWidth="5"
-              strokeLinecap="round"
+              strokeLinecap="butt"
             />
 
-            {/* Ticks de calibración */}
-            {/* -50 */}
-            <line x1="28" y1="98" x2="38" y2="92" stroke="#94A3B8" strokeWidth="2" strokeLinecap="round" />
-            {/* -25 */}
-            <line x1="56" y1="56" x2="63" y2="63" stroke="#CBD5E1" strokeWidth="1.5" strokeLinecap="round" />
-            {/* 0 centro */}
-            <line x1="100" y1="24" x2="100" y2="34" stroke="#10B981" strokeWidth="2.5" strokeLinecap="round" />
-            {/* +25 */}
-            <line x1="144" y1="56" x2="137" y2="63" stroke="#CBD5E1" strokeWidth="1.5" strokeLinecap="round" />
-            {/* +50 */}
-            <line x1="172" y1="98" x2="162" y2="92" stroke="#94A3B8" strokeWidth="2" strokeLinecap="round" />
+            {/* Ticks radiales de calibración en el mismo sistema polar (-50, -25, 0, +25, +50 cents) */}
+            {DIAL_TICKS.map((tick) => (
+              <line
+                key={tick.cents}
+                data-tick-cents={tick.cents}
+                x1={tick.outer.x}
+                y1={tick.outer.y}
+                x2={tick.inner.x}
+                y2={tick.inner.y}
+                stroke={tick.stroke}
+                strokeWidth={tick.strokeWidth}
+                strokeLinecap="round"
+              />
+            ))}
 
-            {/* Etiquetas de valores */}
-            <text x="22" y="112" fill="#94A3B8" fontSize="10" fontWeight="bold" textAnchor="middle">-50</text>
-            <text x="100" y="18" fill="#10B981" fontSize="11" fontWeight="bold" textAnchor="middle">0</text>
-            <text x="178" y="112" fill="#94A3B8" fontSize="10" fontWeight="bold" textAnchor="middle">+50</text>
+            {/* Etiquetas de valores alineadas con las marcas de -50, 0 y +50 cents */}
+            <text x="25" y="119" fill="#94A3B8" fontSize="10" fontWeight="bold" textAnchor="middle">-50</text>
+            <text x="100" y="17" fill="#10B981" fontSize="11" fontWeight="bold" textAnchor="middle">0</text>
+            <text x="175" y="119" fill="#94A3B8" fontSize="10" fontWeight="bold" textAnchor="middle">+50</text>
 
-            {/* Aguja dinámica */}
+            {/* Aguja dinámica: rotación exclusiva en espacio SVG con pivote explícito (100, 105) sin conflictos CSS */}
             <g
-              transform={`rotate(${isActive ? needleAngle : 0}, 100, 105)`}
-              className="transition-transform duration-100 ease-out origin-[100px_105px]"
+              id="tuner-needle-group"
+              transform={`rotate(${needleAngle}, ${TUNER_DIAL_GEOMETRY.cx}, ${TUNER_DIAL_GEOMETRY.cy})`}
+              opacity={isShowingLastReading ? 0.65 : 1}
             >
               <line
-                x1="100"
-                y1="105"
-                x2="100"
-                y2="38"
-                stroke={
-                  !isActive
-                    ? '#94A3B8'
-                    : displayedResult?.inTune
-                    ? '#10B981'
-                    : '#F59E0B'
-                }
+                id="tuner-needle-line"
+                x1={TUNER_DIAL_GEOMETRY.cx}
+                y1={TUNER_DIAL_GEOMETRY.cy}
+                x2={TUNER_DIAL_GEOMETRY.cx}
+                y2={TUNER_DIAL_GEOMETRY.cy - TUNER_DIAL_GEOMETRY.needleLength}
+                stroke={needleColor}
                 strokeWidth="3"
                 strokeLinecap="round"
               />
               <circle
-                cx="100"
-                cy="105"
-                r="6"
-                fill={
-                  !isActive
-                    ? '#94A3B8'
-                    : displayedResult?.inTune
-                    ? '#10B981'
-                    : '#F59E0B'
-                }
+                id="tuner-needle-pivot"
+                cx={TUNER_DIAL_GEOMETRY.cx}
+                cy={TUNER_DIAL_GEOMETRY.cy}
+                r={TUNER_DIAL_GEOMETRY.pivotRadius}
+                fill={needleColor}
               />
             </g>
           </svg>
 
-          {/* Nota Detectada y Frecuencia en el centro inferior */}
-          <div className="flex flex-col items-center justify-center -mt-2 min-h-[52px]">
+          {/* Nota Detectada, Frecuencia y Desviación en Cents en el centro inferior */}
+          <div className="flex flex-col items-center justify-center -mt-1 min-h-[52px]">
             {isActive ? (
               displayedResult ? (
                 <>
@@ -1011,7 +1109,10 @@ export const Tuner: React.FC = () => {
                       isShowingLastReading ? 'opacity-70' : 'opacity-100'
                     }`}
                   >
-                    {displayedResult.frequency} Hz
+                    {formatFrequencyAndCents(
+                      displayedResult.frequency,
+                      displayedResult.cents
+                    )}
                   </span>
                   <span
                     id="tuner-signal-status"
