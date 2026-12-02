@@ -17,10 +17,61 @@ export interface PitchDetectionResult {
 export const TUNER_MIN_FREQ = 48; // Hz (margen inferior para A1 = 55 Hz desafinado)
 export const TUNER_MAX_FREQ = 2000; // Hz (margen superior para A6 = 1760 Hz desafinado)
 export const TUNER_IN_TUNE_TOLERANCE_CENTS = 5; // Tolerancia única de afinación (±5 cents)
-export const YIN_DEFAULT_THRESHOLD = 0.15;
-export const YIN_DEFAULT_MIN_RMS = 0.0015;
+export const YIN_DEFAULT_THRESHOLD = 0.20;
+export const YIN_DEFAULT_MIN_RMS = 0.0008;
+export const YIN_HIGH_PASS_CUTOFF_HZ = 35; // Elimina DC y rumble < 35 Hz conservando A1 = 55 Hz
+
+export interface AdaptivePitchResult {
+  frequency: number; // Frecuencia fundamental en Hz, o -1 si no hay señal periódica fiable
+  cmndf: number; // Mínimo CMNDF del período elegido (0 = periodicidad perfecta, 1 = sin periodicidad)
+  rms: number; // Nivel RMS post-HPF de la ventana analizada más reciente
+  windowSize: number; // Tamaño efectivo de la ventana utilizada (1024, 2048 o 4096)
+}
+
+export interface AdaptivePitchOptions {
+  minRmsThreshold?: number;
+  yinThreshold?: number;
+  useHighPassFilter?: boolean;
+}
 
 const NOTE_STRINGS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+// Buffers reutilizables para evitar asignaciones de memoria por frame (~0 bytes/frame en régimen)
+interface FftScratch {
+  aRe: Float64Array;
+  aIm: Float64Array;
+  bRe: Float64Array;
+  bIm: Float64Array;
+}
+
+const fftScratchCache = new Map<number, FftScratch>();
+let filteredScratch = new Float64Array(4096);
+let diffScratch = new Float64Array(2048);
+let cmndfScratch = new Float64Array(2048);
+
+function getFftScratch(nFft: number): FftScratch {
+  let scratch = fftScratchCache.get(nFft);
+  if (!scratch) {
+    scratch = {
+      aRe: new Float64Array(nFft),
+      aIm: new Float64Array(nFft),
+      bRe: new Float64Array(nFft),
+      bIm: new Float64Array(nFft),
+    };
+    fftScratchCache.set(nFft, scratch);
+  }
+  return scratch;
+}
+
+function ensureWorkBuffers(size: number, maxTau: number): void {
+  if (filteredScratch.length < size) {
+    filteredScratch = new Float64Array(size);
+  }
+  if (diffScratch.length <= maxTau) {
+    diffScratch = new Float64Array(maxTau + 1);
+    cmndfScratch = new Float64Array(maxTau + 1);
+  }
+}
 
 /**
  * FFT Radix-2 Cooley-Tukey in-place en precisión Float64 para calcular exactamente
@@ -133,103 +184,94 @@ export function getNoteFromFrequency(frequency: number): PitchDetectionResult | 
 }
 
 /**
- * Algoritmo YIN (Cumulative Mean Normalized Difference Function) para detección
- * de frecuencia fundamental (pitch) a partir del buffer PCM.
- *
- * - Elimina el componente DC antes del análisis.
- * - Utiliza una ventana de comparación fija W para todos los retardos (sin sesgo por lag).
- * - Calcula la función de diferencia exacta d(tau) = E0 + E(tau) - 2*r(tau) vía FFT Radix-2.
- * - Busca el primer mínimo local estricto por debajo del umbral YIN (0.15 por defecto).
- * - Aplica desambiguación de armónicos dominantes (2x/3x) e interpolación parabólica sobre d(tau).
- * - Retorna -1 si la señal es silencio, ruido no periódico, baja confianza o fuera de 48–2000 Hz.
+ * Calcula el RMS sobre la porción más reciente de `filteredScratch[0..totalSize-1]`,
+ * tomando el máximo entre la ventana `sliceLen` y su mitad más reciente para reaccionar
+ * rápido al ataque de una cuerda.
  */
-export function autoCorrelate(
-  buffer: Float32Array,
-  sampleRate: number,
-  minRmsThreshold = YIN_DEFAULT_MIN_RMS,
-  yinThreshold = YIN_DEFAULT_THRESHOLD
-): number {
-  const size = buffer.length;
-  if (
-    size < 64 ||
-    !Number.isFinite(sampleRate) ||
-    sampleRate <= 0 ||
-    !Number.isFinite(minRmsThreshold) ||
-    !Number.isFinite(yinThreshold)
-  ) {
-    return -1;
-  }
+function computeTailRms(totalSize: number, sliceLen: number): number {
+  const start = totalSize - sliceLen;
+  const recentHalfStart = totalSize - (sliceLen >> 1);
+  let sumAll = 0;
+  let sumRecent = 0;
 
-  // 1. Eliminación del componente DC y cálculo de energía RMS
-  let mean = 0;
-  for (let i = 0; i < size; i++) {
-    const val = buffer[i];
-    if (!Number.isFinite(val)) {
-      return -1;
+  for (let i = start; i < totalSize; i++) {
+    const val = filteredScratch[i];
+    const sq = val * val;
+    sumAll += sq;
+    if (i >= recentHalfStart) {
+      sumRecent += sq;
     }
-    mean += val;
-  }
-  mean /= size;
-
-  const centered = new Float64Array(size);
-  let sumSquares = 0;
-  for (let i = 0; i < size; i++) {
-    const val = buffer[i] - mean;
-    centered[i] = val;
-    sumSquares += val * val;
   }
 
-  const rms = Math.sqrt(sumSquares / size);
-  if (!Number.isFinite(rms) || rms < minRmsThreshold) {
-    return -1; // Silencio o señal por debajo del umbral RMS
-  }
+  const rmsAll = sumAll / sliceLen;
+  const rmsRecent = sumRecent / (totalSize - recentHalfStart);
+  return Math.sqrt(Math.max(rmsAll, rmsRecent));
+}
 
-  // 2. Límites de período a partir del sampleRate real y ventana de integración fija W
-  const minPeriod = Math.max(2, Math.floor(sampleRate / TUNER_MAX_FREQ));
-  const maxPeriod = Math.ceil(sampleRate / TUNER_MIN_FREQ);
+/**
+ * Ejecuta YIN-FFT alineado a la cola más reciente (`totalSize - sliceLen .. totalSize - 1`)
+ * de `filteredScratch`, comparando siempre las muestras más nuevas hacia atrás en el tiempo
+ * para eliminar el retraso de llenado hasta el inicio del buffer.
+ */
+function runYinOnFilteredTail(
+  totalSize: number,
+  sliceLen: number,
+  sampleRate: number,
+  minFreq: number,
+  maxFreq: number,
+  yinThreshold: number
+): { frequency: number; cmndf: number } {
+  const minPeriod = Math.max(2, Math.floor(sampleRate / maxFreq));
+  const maxPeriod = Math.min(
+    Math.ceil(sampleRate / minFreq),
+    Math.floor(sliceLen / 2) - 2
+  );
   const maxTau = maxPeriod + 1;
-  const integrationWindow = Math.min(Math.floor(size / 2), size - maxTau);
+  const integrationWindow = Math.min(Math.floor(sliceLen / 2), sliceLen - maxTau);
 
   if (
     integrationWindow < 32 ||
     maxPeriod <= minPeriod + 1 ||
-    maxTau >= size
+    maxTau >= sliceLen
   ) {
-    return -1;
+    return { frequency: -1, cmndf: 1 };
   }
 
-  // 3. Función de diferencia exacta YIN: d(tau) = sum_{j=0}^{W-1} (x[j] - x[j + tau])^2
-  //    Expandida como E0 + E(tau) - 2 * r(tau), con r(tau) calculado sin aliasing vía FFT
+  ensureWorkBuffers(totalSize, maxTau);
+
   let nFft = 1;
   while (nFft < integrationWindow + maxTau) {
     nFft <<= 1;
   }
 
-  const aRe = new Float64Array(nFft);
-  const aIm = new Float64Array(nFft);
-  const bRe = new Float64Array(nFft);
-  const bIm = new Float64Array(nFft);
+  const { aRe, aIm, bRe, bIm } = getFftScratch(nFft);
+  aRe.fill(0);
+  aIm.fill(0);
+  bRe.fill(0);
+  bIm.fill(0);
 
+  // Lectura invertida desde la muestra más reciente (totalSize - 1) hacia atrás:
+  // d(tau) = sum_{j=0}^{W-1} (x[N-1-j] - x[N-1-j-tau])^2
   let energy0 = 0;
+  const tailIndex = totalSize - 1;
   for (let j = 0; j < integrationWindow; j++) {
-    const val = centered[j];
+    const val = filteredScratch[tailIndex - j];
     aRe[j] = val;
     energy0 += val * val;
   }
 
-  if (!Number.isFinite(energy0) || energy0 <= 0) {
-    return -1;
+  if (!Number.isFinite(energy0) || energy0 <= 1e-12) {
+    return { frequency: -1, cmndf: 1 };
   }
 
   const bLen = integrationWindow + maxTau;
   for (let j = 0; j < bLen; j++) {
-    bRe[j] = centered[j];
+    bRe[j] = filteredScratch[tailIndex - j];
   }
 
   radix2Fft(aRe, aIm, false);
   radix2Fft(bRe, bIm, false);
 
-  // Correlación cruzada en frecuencia: conj(FFT(A)) * FFT(B)
   for (let i = 0; i < nFft; i++) {
     const re = aRe[i] * bRe[i] + aIm[i] * bIm[i];
     const im = aRe[i] * bIm[i] - aIm[i] * bRe[i];
@@ -239,41 +281,37 @@ export function autoCorrelate(
 
   radix2Fft(aRe, aIm, true);
 
-  // 4. Función de diferencia normalizada por media acumulativa (CMNDF) desde tau = 1..maxTau
-  const diff = new Float64Array(maxTau + 1);
-  const cmndf = new Float64Array(maxTau + 1);
-  cmndf[0] = 1;
-
+  cmndfScratch[0] = 1;
   let energyTau = energy0;
   let runningSum = 0;
 
   for (let tau = 1; tau <= maxTau; tau++) {
-    const outgoing = centered[tau - 1];
-    const incoming = centered[tau - 1 + integrationWindow];
+    const outgoing = filteredScratch[tailIndex - (tau - 1)];
+    const incoming = filteredScratch[tailIndex - (tau - 1 + integrationWindow)];
     energyTau += incoming * incoming - outgoing * outgoing;
 
     let d = energy0 + energyTau - 2 * aRe[tau];
     if (d < 0) {
-      d = 0; // Corrige residuos negativos infinitesimales de punto flotante
+      d = 0;
     }
 
-    diff[tau] = d;
+    diffScratch[tau] = d;
     runningSum += d;
-    cmndf[tau] = runningSum > 0 ? (d * tau) / runningSum : 1;
+    cmndfScratch[tau] = runningSum > 0 ? (d * tau) / runningSum : 1;
   }
 
-  // 5. Búsqueda del primer mínimo local estricto por debajo del umbral YIN.
-  //    Se inicia desde tau = 2 para detectar frecuencias > TUNER_MAX_FREQ en su período real
-  //    y rechazarlas limpiamente al final, evitando que enganchen un subarmónico de 2x período.
+  // Primer mínimo local estricto por debajo del umbral YIN
   let bestTau = -1;
   for (let tau = 2; tau <= maxPeriod; tau++) {
-    if (cmndf[tau] < yinThreshold) {
-      while (tau + 1 <= maxTau && cmndf[tau + 1] < cmndf[tau]) {
+    if (cmndfScratch[tau] < yinThreshold) {
+      while (tau + 1 <= maxTau && cmndfScratch[tau + 1] < cmndfScratch[tau]) {
         tau++;
       }
-      // Verificar que sea un mínimo local estricto dentro de [2, maxPeriod]
-      // (evita aceptar señales < 48 Hz cuya curva todavía desciende en maxPeriod)
-      if (tau <= maxPeriod && cmndf[tau] <= cmndf[tau - 1] && cmndf[tau] <= cmndf[tau + 1]) {
+      if (
+        tau <= maxPeriod &&
+        cmndfScratch[tau] <= cmndfScratch[tau - 1] &&
+        cmndfScratch[tau] <= cmndfScratch[tau + 1]
+      ) {
         bestTau = tau;
       }
       break;
@@ -281,15 +319,13 @@ export function autoCorrelate(
   }
 
   if (bestTau === -1) {
-    return -1; // Sin mínimo local suficientemente fiable bajo el umbral
+    return { frequency: -1, cmndf: 1 };
   }
 
-  // 6. Desambiguación de armónicos dominantes (2.º y 3.er armónico):
-  //    Si el primer valle es superficial (cmndf > 0.02) y un múltiplo entero (2x o 3x)
-  //    dentro del rango presenta un mínimo mucho más profundo (< 45%), seleccionar la fundamental.
-  if (cmndf[bestTau] > 0.02) {
+  // Desambiguación de armónicos dominantes (2x y 3x período) dentro de la ventana actual
+  if (cmndfScratch[bestTau] > 0.005) {
     let chosenTau = bestTau;
-    let chosenVal = cmndf[bestTau];
+    let chosenVal = cmndfScratch[bestTau];
 
     for (const mult of [2, 3]) {
       const approxTau = bestTau * mult;
@@ -304,13 +340,22 @@ export function autoCorrelate(
       let localTau = -1;
       let localMin = chosenVal;
       for (let t = lo; t <= hi; t++) {
-        if (cmndf[t] < localMin && cmndf[t] <= cmndf[t - 1] && cmndf[t] <= cmndf[t + 1]) {
-          localMin = cmndf[t];
+        if (
+          cmndfScratch[t] < localMin &&
+          cmndfScratch[t] <= cmndfScratch[t - 1] &&
+          cmndfScratch[t] <= cmndfScratch[t + 1]
+        ) {
+          localMin = cmndfScratch[t];
           localTau = t;
         }
       }
 
-      if (localTau !== -1 && localMin < chosenVal * 0.45 && localMin < yinThreshold) {
+      if (
+        localTau !== -1 &&
+        localMin < chosenVal * 0.72 &&
+        chosenVal - localMin >= 0.004 &&
+        localMin < yinThreshold
+      ) {
         chosenTau = localTau;
         chosenVal = localMin;
       }
@@ -319,11 +364,13 @@ export function autoCorrelate(
     bestTau = chosenTau;
   }
 
-  // 7. Interpolación parabólica sobre diff (YIN paso 5) para precisión submuestra
+  const bestCmndf = cmndfScratch[bestTau];
+
+  // Interpolación parabólica sobre diff para precisión submuestra
   let refinedPeriod = bestTau;
-  const y1 = diff[bestTau - 1];
-  const y2 = diff[bestTau];
-  const y3 = diff[bestTau + 1];
+  const y1 = diffScratch[bestTau - 1];
+  const y2 = diffScratch[bestTau];
+  const y3 = diffScratch[bestTau + 1];
   const denominator = y1 - 2 * y2 + y3;
 
   if (Number.isFinite(denominator) && Math.abs(denominator) > 1e-12) {
@@ -334,19 +381,290 @@ export function autoCorrelate(
   }
 
   if (!Number.isFinite(refinedPeriod) || refinedPeriod <= 0) {
-    return -1;
+    return { frequency: -1, cmndf: 1 };
   }
 
   const fundamentalFreq = sampleRate / refinedPeriod;
-
-  // 8. Validar rango unificado admisible (48 Hz – 2000 Hz)
   if (
     !Number.isFinite(fundamentalFreq) ||
-    fundamentalFreq < TUNER_MIN_FREQ ||
-    fundamentalFreq > TUNER_MAX_FREQ
+    fundamentalFreq < minFreq ||
+    fundamentalFreq > maxFreq
   ) {
-    return -1;
+    return { frequency: -1, cmndf: 1 };
   }
 
-  return fundamentalFreq;
+  return { frequency: fundamentalFreq, cmndf: bestCmndf };
+}
+
+/**
+ * Verificación directa O(W) sobre el buffer completo ya filtrado para confirmar si una
+ * detección en ventana corta (1024/2048) corresponde en realidad al 2.º o 3.er armónico
+ * de una cuerda grave cuya fundamental cabe en el buffer de 4096 muestras.
+ */
+function verifySubharmonicOnFilteredTail(
+  totalSize: number,
+  sampleRate: number,
+  candidateFreq: number,
+  yinThreshold: number
+): { frequency: number; cmndf: number } | null {
+  const baseTau = sampleRate / candidateFreq;
+  const maxPeriod = Math.ceil(sampleRate / TUNER_MIN_FREQ);
+  if (Math.round(baseTau * 2) > maxPeriod) {
+    return null;
+  }
+
+  const integrationWindow = Math.min(
+    Math.floor(totalSize / 2),
+    Math.max(512, Math.round(baseTau * 2))
+  );
+  if (integrationWindow < 64 || Math.round(baseTau * 2) + integrationWindow + 2 >= totalSize) {
+    return null;
+  }
+
+  const tailIndex = totalSize - 1;
+  const evalNormalizedDiff = (tau: number): number => {
+    let diffSum = 0;
+    let e0 = 0;
+    let eTau = 0;
+    for (let j = 0; j < integrationWindow; j++) {
+      const a = filteredScratch[tailIndex - j];
+      const b = filteredScratch[tailIndex - j - tau];
+      const d = a - b;
+      diffSum += d * d;
+      e0 += a * a;
+      eTau += b * b;
+    }
+    const denom = e0 + eTau;
+    return denom > 1e-12 ? diffSum / denom : 1;
+  };
+
+  const t1 = Math.round(baseTau);
+  const nd1 = evalNormalizedDiff(t1);
+  if (nd1 <= 0.005) {
+    // Periodicidad prácticamente exacta en el período candidato: no degradar a subarmónico
+    return null;
+  }
+
+  let bestTau = t1;
+  let bestNd = nd1;
+
+  for (const mult of [2, 3]) {
+    const approxTau = Math.round(baseTau * mult);
+    if (approxTau > maxPeriod || approxTau + integrationWindow + 1 >= totalSize) {
+      continue;
+    }
+
+    const searchRadius = Math.max(2, Math.round(baseTau * 0.06));
+    const lo = Math.max(2, approxTau - searchRadius);
+    const hi = Math.min(maxPeriod, approxTau + searchRadius);
+
+    let localTau = -1;
+    let localNd = bestNd;
+    for (let t = lo; t <= hi; t++) {
+      if (t + integrationWindow + 1 >= totalSize) {
+        break;
+      }
+      const nd = evalNormalizedDiff(t);
+      if (nd < localNd) {
+        localNd = nd;
+        localTau = t;
+      }
+    }
+
+    if (
+      localTau !== -1 &&
+      localNd < bestNd * 0.65 &&
+      bestNd - localNd >= 0.006 &&
+      localNd < yinThreshold
+    ) {
+      bestTau = localTau;
+      bestNd = localNd;
+    }
+  }
+
+  if (bestTau === t1) {
+    return null;
+  }
+
+  // Refinamiento parabólico sobre nd alrededor del período fundamental hallado
+  let refinedTau = bestTau;
+  if (bestTau > 2 && bestTau + integrationWindow + 2 < totalSize) {
+    const y1 = evalNormalizedDiff(bestTau - 1);
+    const y2 = bestNd;
+    const y3 = evalNormalizedDiff(bestTau + 1);
+    const denom = y1 - 2 * y2 + y3;
+    if (Number.isFinite(denom) && Math.abs(denom) > 1e-12) {
+      const delta = (y1 - y3) / (2 * denom);
+      if (Number.isFinite(delta) && Math.abs(delta) <= 1) {
+        refinedTau = bestTau + delta;
+      }
+    }
+  }
+
+  const freq = sampleRate / refinedTau;
+  if (!Number.isFinite(freq) || freq < TUNER_MIN_FREQ || freq > TUNER_MAX_FREQ) {
+    return null;
+  }
+
+  return { frequency: freq, cmndf: bestNd };
+}
+
+/**
+ * Detector adaptativo YIN-FFT alineado a las muestras más recientes del buffer PCM.
+ *
+ * Estrategia multiescala sobre un único buffer (4096 muestras recomendadas):
+ * 1. Preprocesa el buffer una sola vez (eliminación de DC + filtro pasa-altos de 1.er orden a 35 Hz)
+ *    para eliminar rumble ambiental sin introducir transitorios en las subventanas finales.
+ * 2. Ventana rápida de 1024 muestras (~21 ms @ 48 kHz) para frecuencias medias y altas (>= 135 Hz),
+ *    con verificación subarmónica O(W) para evitar enganches en 2.º/3.er armónico de cuerdas graves.
+ * 3. Fallback a 2048 muestras (~42 ms) para notas graves/medias (>= 72 Hz) y señales con ruido.
+ * 4. Fallback a 4096 muestras (~85 ms) para notas muy graves (48–72 Hz, ej. A1 = 55 Hz) o ambiguas.
+ */
+export function detectPitchAdaptive(
+  buffer: Float32Array,
+  sampleRate: number,
+  options?: AdaptivePitchOptions
+): AdaptivePitchResult {
+  const size = buffer.length;
+  const minRmsThreshold = options?.minRmsThreshold ?? YIN_DEFAULT_MIN_RMS;
+  const yinThreshold = options?.yinThreshold ?? YIN_DEFAULT_THRESHOLD;
+  const useHighPassFilter = options?.useHighPassFilter ?? true;
+
+  if (
+    size < 64 ||
+    !Number.isFinite(sampleRate) ||
+    sampleRate <= 0 ||
+    !Number.isFinite(minRmsThreshold) ||
+    !Number.isFinite(yinThreshold)
+  ) {
+    return { frequency: -1, cmndf: 1, rms: 0, windowSize: size };
+  }
+
+  ensureWorkBuffers(size, Math.ceil(sampleRate / TUNER_MIN_FREQ) + 2);
+
+  // 1. Validación finita, eliminación de componente DC y filtro pasa-altos 35 Hz en una sola pasada
+  let mean = 0;
+  for (let i = 0; i < size; i++) {
+    const val = buffer[i];
+    if (!Number.isFinite(val)) {
+      return { frequency: -1, cmndf: 1, rms: 0, windowSize: size };
+    }
+    mean += val;
+  }
+  mean /= size;
+
+  if (useHighPassFilter) {
+    const rc = 1 / (2 * Math.PI * YIN_HIGH_PASS_CUTOFF_HZ);
+    const dt = 1 / sampleRate;
+    const alpha = rc / (rc + dt);
+    let prevX = buffer[0] - mean;
+    let prevY = 0;
+    filteredScratch[0] = 0;
+    for (let i = 1; i < size; i++) {
+      const x = buffer[i] - mean;
+      const y = alpha * (prevY + x - prevX);
+      filteredScratch[i] = y;
+      prevX = x;
+      prevY = y;
+    }
+  } else {
+    for (let i = 0; i < size; i++) {
+      filteredScratch[i] = buffer[i] - mean;
+    }
+  }
+
+  // 2. Plan de ventanas adaptativas según el tamaño disponible del buffer (sin prefijos de ceros)
+  const windows: Array<{ len: number; minFreq: number; checkSubBelow: number }> = [];
+  if (size >= 4096) {
+    windows.push({ len: 1024, minFreq: 135, checkSubBelow: 460 });
+    windows.push({ len: 2048, minFreq: 72, checkSubBelow: 220 });
+    windows.push({ len: 4096, minFreq: TUNER_MIN_FREQ, checkSubBelow: 0 });
+  } else if (size >= 2048) {
+    windows.push({ len: 1024, minFreq: 135, checkSubBelow: 460 });
+    windows.push({ len: size, minFreq: TUNER_MIN_FREQ, checkSubBelow: 0 });
+  } else {
+    windows.push({ len: size, minFreq: TUNER_MIN_FREQ, checkSubBelow: 0 });
+  }
+
+  let latestRms = 0;
+
+  for (let i = 0; i < windows.length; i++) {
+    const w = windows[i];
+    const rms = computeTailRms(size, w.len);
+    if (i === 0) {
+      latestRms = rms;
+    }
+
+    if (!Number.isFinite(rms) || rms < minRmsThreshold) {
+      // Si incluso la ventana más reciente está claramente en silencio, evitar trabajo innecesario
+      if (i === 0 && rms < minRmsThreshold * 0.7) {
+        return { frequency: -1, cmndf: 1, rms, windowSize: w.len };
+      }
+      continue;
+    }
+
+    // Señales débiles próximas al piso RMS exigen periodicidad ligeramente más limpia
+    const effectiveYinThreshold =
+      rms < minRmsThreshold * 1.5
+        ? Math.min(yinThreshold, 0.16)
+        : yinThreshold;
+
+    const hit = runYinOnFilteredTail(
+      size,
+      w.len,
+      sampleRate,
+      w.minFreq,
+      TUNER_MAX_FREQ,
+      effectiveYinThreshold
+    );
+
+    if (hit.frequency > 0) {
+      if (w.checkSubBelow > 0 && hit.frequency < w.checkSubBelow) {
+        const sub = verifySubharmonicOnFilteredTail(
+          size,
+          sampleRate,
+          hit.frequency,
+          yinThreshold
+        );
+        if (sub) {
+          return {
+            frequency: sub.frequency,
+            cmndf: sub.cmndf,
+            rms,
+            windowSize: Math.min(size, w.len * 2),
+          };
+        }
+      }
+
+      return {
+        frequency: hit.frequency,
+        cmndf: hit.cmndf,
+        rms,
+        windowSize: w.len,
+      };
+    }
+  }
+
+  return {
+    frequency: -1,
+    cmndf: 1,
+    rms: latestRms,
+    windowSize: windows[windows.length - 1].len,
+  };
+}
+
+/**
+ * Wrapper retrocompatible del algoritmo YIN-FFT adaptativo para detección de frecuencia fundamental.
+ * Retorna la frecuencia detectada en Hz (48–2000 Hz) o -1 si no hay señal periódica fiable.
+ */
+export function autoCorrelate(
+  buffer: Float32Array,
+  sampleRate: number,
+  minRmsThreshold = YIN_DEFAULT_MIN_RMS,
+  yinThreshold = YIN_DEFAULT_THRESHOLD
+): number {
+  return detectPitchAdaptive(buffer, sampleRate, {
+    minRmsThreshold,
+    yinThreshold,
+  }).frequency;
 }

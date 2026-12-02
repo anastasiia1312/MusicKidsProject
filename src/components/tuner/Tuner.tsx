@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Mic, MicOff, AlertCircle } from 'lucide-react';
 import {
-  autoCorrelate,
+  detectPitchAdaptive,
   getNoteFromFrequency,
   TUNER_IN_TUNE_TOLERANCE_CENTS,
+  YIN_DEFAULT_MIN_RMS,
   type PitchDetectionResult,
 } from './tunerPitch';
 
@@ -102,13 +103,19 @@ const DIAL_TICKS = (
   };
 });
 
-// Parámetros de estabilización y transición continua entre notas (Etapa 2)
-export const STABILIZATION_WINDOW_SIZE = 5;
+// Parámetros de estabilización y transición continua entre notas (Etapa 2 + optimización Etapa 4)
+export const STABILIZATION_WINDOW_SIZE = 3; // Mediana de 3 muestras: estabiliza microfluctuaciones con menor latencia (~33 ms)
 export const NOTE_JUMP_THRESHOLD_CENTS = 80; // Rango 70–100 cents: separa ajustes de afinación de cambios de nota
-export const JUMP_CONFIRMATION_FRAMES = 2; // 2 frames coherentes (~33 ms @ 60 fps) rechazan armónicos transitorios de 1 frame
+export const JUMP_CONFIRMATION_FRAMES = 2; // 2 frames coherentes para saltos ambiguos u octavas/armónicos
+export const HIGH_CONFIDENCE_CMNDF_THRESHOLD = 0.045; // Aceptación en 1 frame para saltos no armónicos de muy alta periodicidad
 export const SILENCE_CLEAR_FRAMES = 8; // ~133 ms @ 60 fps de frames inválidos consecutivos para pasar a silencio
 export const INTERMITTENT_WINDOW_SIZE = 12; // Ventana deslizante para detectar señal débil con -1 intermitentes
 export const INTERMITTENT_INVALID_CLEAR_COUNT = 9; // >= 75% de frames inválidos limpia el historial obsoleto
+
+// Límites del umbral RMS adaptativo basado en ruido ambiental
+export const ADAPTIVE_RMS_MIN = YIN_DEFAULT_MIN_RMS;
+export const ADAPTIVE_RMS_MAX = 0.0045;
+export const ADAPTIVE_NOISE_FLOOR_MULTIPLIER = 1.4;
 
 // Control de reanudación del AudioContext suspendido sin spam por frame
 export const MAX_AUDIO_CTX_RESUME_ATTEMPTS = 2;
@@ -171,15 +178,17 @@ export function resetPitchTrackerState(state: PitchTrackerState): void {
 
 /**
  * Procesa una medición cruda de frecuencia (Hz o -1) aplicando:
- * - Estabilización por mediana de 5 muestras para ajustes finos dentro de la misma nota.
- * - Detección de saltos grandes (>= 80 cents) con confirmación en 2 frames coherentes
- *   para actualizar rápidamente al cambiar de cuerda sin aceptar picos transitorios de 1 frame.
+ * - Estabilización por mediana de 3 muestras para ajustes finos dentro de la misma nota.
+ * - Aceptación rápida en 1 frame para cambios claros no armónicos con alta confianza YIN (cmndf <= 0.045),
+ *   y confirmación en 2 frames coherentes para saltos de menor confianza o múltiplos armónicos (2x/3x),
+ *   evitando saltos falsos por armónicos transitorios de 1 frame.
  * - Gestión de silencio consecutivo e intermitente para limpiar el buffer obsoleto sin bloquear
  *   futuras detecciones ni borrar la última medición válida mostrada al usuario.
  */
 export function processPitchFrame(
   state: PitchTrackerState,
-  rawFreq: number
+  rawFreq: number,
+  cmndf?: number
 ): PitchFrameAction {
   const isValid = Number.isFinite(rawFreq) && rawFreq > 0;
 
@@ -251,8 +260,29 @@ export function processPitchFrame(
     };
   }
 
-  // Salto significativo (>= 80 cents): exigir confirmación en frames coherentes
-  // para evitar saltos falsos por armónicos transitorios de un único frame
+  // Salto significativo (>= 80 cents):
+  // Saltos de octava o 3.er armónico siempre exigen 2 frames para rechazar transitorios de ataque;
+  // saltos no armónicos con periodicidad extremadamente limpia (cmndf <= 0.045) actualizan de inmediato.
+  const isHarmonicMultipleJump =
+    Math.abs(diffCents - 1200) < 120 || Math.abs(diffCents - 1902) < 120;
+
+  if (
+    !isHarmonicMultipleJump &&
+    cmndf !== undefined &&
+    Number.isFinite(cmndf) &&
+    cmndf <= HIGH_CONFIDENCE_CMNDF_THRESHOLD
+  ) {
+    state.recentFreqs = [rawFreq];
+    state.pendingJumpFreqs = [];
+    state.pendingJumpInvalidGap = 0;
+    state.consecutiveInvalidFrames = 0;
+    return {
+      kind: 'detected',
+      frequency: rawFreq,
+      switchedNote: true,
+    };
+  }
+
   if (
     state.pendingJumpFreqs.length === 0 ||
     getCentsDistance(rawFreq, state.pendingJumpFreqs[0]) <
@@ -346,6 +376,8 @@ export class TunerAudioController {
   private isActive = false;
   private isDisposed = false;
   private hasReportedSignal = false;
+  private lastReportedResult: PitchDetectionResult | null = null;
+  private noiseFloorRms = ADAPTIVE_RMS_MIN * 0.5;
 
   private isResumingCtx = false;
   private resumeAttempts = 0;
@@ -448,6 +480,8 @@ export class TunerAudioController {
       this.audioBuffer = new Float32Array(analyser.fftSize);
       resetPitchTrackerState(this.tracker);
       this.hasReportedSignal = false;
+      this.lastReportedResult = null;
+      this.noiseFloorRms = ADAPTIVE_RMS_MIN * 0.5;
       this.isResumingCtx = false;
       this.resumeAttempts = 0;
       this.lastResumeAttemptAt = 0;
@@ -560,6 +594,8 @@ export class TunerAudioController {
     this.isStarting = false;
     this.isActive = false;
     this.hasReportedSignal = false;
+    this.lastReportedResult = null;
+    this.noiseFloorRms = ADAPTIVE_RMS_MIN * 0.5;
     this.isResumingCtx = false;
     this.resumeAttempts = 0;
     this.lastResumeAttemptAt = 0;
@@ -788,6 +824,7 @@ export class TunerAudioController {
   private reportSilence(): void {
     if (this.hasReportedSignal) {
       this.hasReportedSignal = false;
+      this.lastReportedResult = null;
       this.callbacks.onSilence();
     }
   }
@@ -864,14 +901,50 @@ export class TunerAudioController {
     }
     analyser.getFloatTimeDomainData(buffer);
 
-    const rawFreq = autoCorrelate(buffer, audioCtx.sampleRate);
-    const action = processPitchFrame(this.tracker, rawFreq);
+    const effectiveMinRms = Math.max(
+      ADAPTIVE_RMS_MIN,
+      Math.min(
+        ADAPTIVE_RMS_MAX,
+        this.noiseFloorRms * ADAPTIVE_NOISE_FLOOR_MULTIPLIER
+      )
+    );
+
+    const detection = detectPitchAdaptive(buffer, audioCtx.sampleRate, {
+      minRmsThreshold: effectiveMinRms,
+    });
+
+    // Estimación adaptativa del piso de ruido ambiental solo en frames sin periodicidad musical
+    if (
+      detection.frequency <= 0 &&
+      Number.isFinite(detection.rms) &&
+      detection.rms > 0
+    ) {
+      const clampedRms = Math.min(detection.rms, 0.006);
+      this.noiseFloorRms = this.noiseFloorRms * 0.92 + clampedRms * 0.08;
+    }
+
+    const action = processPitchFrame(
+      this.tracker,
+      detection.frequency,
+      detection.frequency > 0 ? detection.cmndf : undefined
+    );
 
     if (action.kind === 'detected') {
       const pitchResult = getNoteFromFrequency(action.frequency);
       if (pitchResult) {
-        this.hasReportedSignal = true;
-        this.callbacks.onDetection(pitchResult);
+        const prev = this.lastReportedResult;
+        const hasChanged =
+          !this.hasReportedSignal ||
+          !prev ||
+          prev.note !== pitchResult.note ||
+          prev.frequency !== pitchResult.frequency ||
+          prev.cents !== pitchResult.cents ||
+          prev.inTune !== pitchResult.inTune;
+        if (hasChanged) {
+          this.hasReportedSignal = true;
+          this.lastReportedResult = pitchResult;
+          this.callbacks.onDetection(pitchResult);
+        }
       }
     } else if (action.kind === 'silence') {
       // NOTA: lastValidDetection se conserva en el componente sin bloquear nuevas detecciones
