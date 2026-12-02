@@ -23,6 +23,7 @@ export const Tuner: React.FC = () => {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const rafIdRef = useRef<number | null>(null);
+  const audioBufferRef = useRef<Float32Array<ArrayBuffer> | null>(null);
 
   // Buffer de muestras temporales para estabilización
   const recentFreqsRef = useRef<number[]>([]);
@@ -80,6 +81,7 @@ export const Tuner: React.FC = () => {
     }
 
     // 5. Reset completo de estados para la próxima sesión
+    audioBufferRef.current = null;
     recentFreqsRef.current = [];
     silenceCounterRef.current = 0;
     setIsActive(false);
@@ -99,7 +101,11 @@ export const Tuner: React.FC = () => {
       return;
     }
 
-    const buffer = new Float32Array(analyser.fftSize);
+    let buffer = audioBufferRef.current;
+    if (!buffer || buffer.length !== analyser.fftSize) {
+      buffer = new Float32Array(analyser.fftSize);
+      audioBufferRef.current = buffer;
+    }
     analyser.getFloatTimeDomainData(buffer);
 
     const freq = autoCorrelate(buffer, audioCtx.sampleRate);
@@ -179,8 +185,9 @@ export const Tuner: React.FC = () => {
       audioCtxRef.current = ctx;
 
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 2048;
+      analyser.fftSize = 4096;
       analyserRef.current = analyser;
+      audioBufferRef.current = new Float32Array(analyser.fftSize);
 
       const source = ctx.createMediaStreamSource(stream);
       source.connect(analyser);
