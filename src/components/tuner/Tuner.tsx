@@ -901,27 +901,27 @@ export class TunerAudioController {
     }
     analyser.getFloatTimeDomainData(buffer);
 
-   const effectiveMinRms = YIN_DEFAULT_MIN_RMS;
+    const effectiveMinRms = Math.max(
+      ADAPTIVE_RMS_MIN,
+      Math.min(
+        ADAPTIVE_RMS_MAX,
+        this.noiseFloorRms * ADAPTIVE_NOISE_FLOOR_MULTIPLIER
+      )
+    );
 
     const detection = detectPitchAdaptive(buffer, audioCtx.sampleRate, {
       minRmsThreshold: effectiveMinRms,
     });
 
-   
-analyser.getFloatTimeDomainData(buffer);
-
-const effectiveMinRms = YIN_DEFAULT_MIN_RMS;
-
-const detection = detectPitchAdaptive(buffer, audioCtx.sampleRate, {
-  minRmsThreshold: effectiveMinRms,
-});
-
-const action = processPitchFrame(
-  this.tracker,
-  detection.frequency,
-  detection.frequency > 0 ? detection.cmndf : undefined
-);
-
+    // Estimación adaptativa del piso de ruido ambiental solo en frames sin periodicidad musical
+    if (
+      detection.frequency <= 0 &&
+      Number.isFinite(detection.rms) &&
+      detection.rms > 0
+    ) {
+      const clampedRms = Math.min(detection.rms, 0.006);
+      this.noiseFloorRms = this.noiseFloorRms * 0.92 + clampedRms * 0.08;
+    }
 
     const action = processPitchFrame(
       this.tracker,
