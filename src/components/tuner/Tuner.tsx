@@ -1,163 +1,300 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Mic, MicOff, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Mic, MicOff, AlertCircle } from 'lucide-react';
 import {
   autoCorrelate,
   getNoteFromFrequency,
   type PitchDetectionResult,
 } from './tunerPitch';
 
-export const Tuner: React.FC = () => {
-  const [isActive, setIsActive] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+// Parámetros de estabilización y transición continua entre notas (Etapa 2)
+export const STABILIZATION_WINDOW_SIZE = 5;
+export const NOTE_JUMP_THRESHOLD_CENTS = 80; // Rango 70–100 cents: separa ajustes de afinación de cambios de nota
+export const JUMP_CONFIRMATION_FRAMES = 2; // 2 frames coherentes (~33 ms @ 60 fps) rechazan armónicos transitorios de 1 frame
+export const SILENCE_CLEAR_FRAMES = 8; // ~133 ms @ 60 fps de frames inválidos consecutivos para pasar a silencio
+export const INTERMITTENT_WINDOW_SIZE = 12; // Ventana deslizante para detectar señal débil con -1 intermitentes
+export const INTERMITTENT_INVALID_CLEAR_COUNT = 9; // >= 75% de frames inválidos limpia el historial obsoleto
 
-  // Detección activa en tiempo real (mientras hay sonido)
-  const [currentDetection, setCurrentDetection] = useState<PitchDetectionResult | null>(null);
-  // Última detección válida que conserva note, frequency, cents, inTune y tuningStatus
-  const [lastValidDetection, setLastValidDetection] = useState<PitchDetectionResult | null>(null);
-  // Indicador de si el micrófono está recibiendo señal activa en este instante
-  const [hasAudioSignal, setHasAudioSignal] = useState<boolean>(false);
+// Control de reanudación del AudioContext suspendido sin spam por frame
+export const MAX_AUDIO_CTX_RESUME_ATTEMPTS = 2;
+export const AUDIO_CTX_RESUME_COOLDOWN_MS = 1500;
 
-  // Referencias para Web Audio API, MediaStream y RequestAnimationFrame
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const rafIdRef = useRef<number | null>(null);
-  const audioBufferRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+export interface PitchTrackerState {
+  recentFreqs: number[];
+  pendingJumpFreqs: number[];
+  pendingJumpInvalidGap: number;
+  consecutiveInvalidFrames: number;
+  recentValidity: boolean[];
+}
 
-  // Buffer de muestras temporales para estabilización
-  const recentFreqsRef = useRef<number[]>([]);
-  const silenceCounterRef = useRef<number>(0);
+export type PitchFrameAction =
+  | { kind: 'detected'; frequency: number; switchedNote: boolean }
+  | { kind: 'hold' }
+  | { kind: 'silence' };
 
-  /**
-   * Detiene el flujo de audio, libera el micrófono y cancela el loop de animación
-   */
-  const stopTuner = useCallback(() => {
-    // 1. Cancelar requestAnimationFrame
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
+/**
+ * Distancia logarítmica absoluta en cents entre dos frecuencias positivas.
+ */
+export function getCentsDistance(freqA: number, freqB: number): number {
+  if (
+    !Number.isFinite(freqA) ||
+    !Number.isFinite(freqB) ||
+    freqA <= 0 ||
+    freqB <= 0
+  ) {
+    return Infinity;
+  }
+  return Math.abs(1200 * Math.log2(freqA / freqB));
+}
 
-    // 2. Detener y liberar todas las pistas del micrófono
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => {
-        try {
-          track.stop();
-        } catch {
-          // Ignorar
-        }
-      });
-      mediaStreamRef.current = null;
-    }
+function computeMedian(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 0) {
+    return (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  return sorted[mid];
+}
 
-    // 3. Desconectar nodos de audio
-    if (sourceNodeRef.current) {
-      try {
-        sourceNodeRef.current.disconnect();
-      } catch {
-        // Ignorar
+export function createPitchTrackerState(): PitchTrackerState {
+  return {
+    recentFreqs: [],
+    pendingJumpFreqs: [],
+    pendingJumpInvalidGap: 0,
+    consecutiveInvalidFrames: 0,
+    recentValidity: [],
+  };
+}
+
+export function resetPitchTrackerState(state: PitchTrackerState): void {
+  state.recentFreqs = [];
+  state.pendingJumpFreqs = [];
+  state.pendingJumpInvalidGap = 0;
+  state.consecutiveInvalidFrames = 0;
+  state.recentValidity = [];
+}
+
+/**
+ * Procesa una medición cruda de frecuencia (Hz o -1) aplicando:
+ * - Estabilización por mediana de 5 muestras para ajustes finos dentro de la misma nota.
+ * - Detección de saltos grandes (>= 80 cents) con confirmación en 2 frames coherentes
+ *   para actualizar rápidamente al cambiar de cuerda sin aceptar picos transitorios de 1 frame.
+ * - Gestión de silencio consecutivo e intermitente para limpiar el buffer obsoleto sin bloquear
+ *   futuras detecciones ni borrar la última medición válida mostrada al usuario.
+ */
+export function processPitchFrame(
+  state: PitchTrackerState,
+  rawFreq: number
+): PitchFrameAction {
+  const isValid = Number.isFinite(rawFreq) && rawFreq > 0;
+
+  state.recentValidity.push(isValid);
+  if (state.recentValidity.length > INTERMITTENT_WINDOW_SIZE) {
+    state.recentValidity.shift();
+  }
+
+  if (!isValid) {
+    state.consecutiveInvalidFrames += 1;
+
+    // Tras 2 frames inválidos consecutivos desde el candidato de salto se descarta la transición pendiente
+    if (state.pendingJumpFreqs.length > 0) {
+      state.pendingJumpInvalidGap += 1;
+      if (state.pendingJumpInvalidGap >= 2) {
+        state.pendingJumpFreqs = [];
+        state.pendingJumpInvalidGap = 0;
       }
-      sourceNodeRef.current = null;
     }
 
-    if (analyserRef.current) {
-      try {
-        analyserRef.current.disconnect();
-      } catch {
-        // Ignorar
+    let invalidInWindow = 0;
+    for (let i = 0; i < state.recentValidity.length; i++) {
+      if (!state.recentValidity[i]) {
+        invalidInWindow += 1;
       }
-      analyserRef.current = null;
     }
 
-    // 4. Cerrar AudioContext si existe
-    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-      try {
-        audioCtxRef.current.close();
-      } catch {
-        // Ignorar
-      }
-      audioCtxRef.current = null;
+    const reachedConsecutiveSilence =
+      state.consecutiveInvalidFrames >= SILENCE_CLEAR_FRAMES;
+    const reachedIntermittentSilence =
+      state.recentValidity.length >= INTERMITTENT_WINDOW_SIZE &&
+      invalidInWindow >= INTERMITTENT_INVALID_CLEAR_COUNT;
+
+    if (reachedConsecutiveSilence || reachedIntermittentSilence) {
+      state.recentFreqs = [];
+      state.pendingJumpFreqs = [];
+      state.pendingJumpInvalidGap = 0;
+      return { kind: 'silence' };
     }
 
-    // 5. Reset completo de estados para la próxima sesión
-    audioBufferRef.current = null;
-    recentFreqsRef.current = [];
-    silenceCounterRef.current = 0;
-    setIsActive(false);
-    setCurrentDetection(null);
-    setLastValidDetection(null);
-    setHasAudioSignal(false);
-  }, []);
+    return { kind: 'hold' };
+  }
 
-  /**
-   * Loop de procesamiento de audio en tiempo real por requestAnimationFrame
-   */
-  const updatePitch = useCallback(() => {
-    const analyser = analyserRef.current;
-    const audioCtx = audioCtxRef.current;
+  // Arranque limpio o recuperación desde silencio: actualización inmediata
+  if (state.recentFreqs.length === 0) {
+    state.consecutiveInvalidFrames = 0;
+    state.pendingJumpFreqs = [];
+    state.pendingJumpInvalidGap = 0;
+    state.recentFreqs = [rawFreq];
+    return { kind: 'detected', frequency: rawFreq, switchedNote: true };
+  }
 
-    if (!analyser || !audioCtx) {
+  const currentMedian = computeMedian(state.recentFreqs);
+  const diffCents = getCentsDistance(rawFreq, currentMedian);
+
+  // Misma nota o ajuste fino de afinación: suavizado por mediana sin mezclar notas distintas
+  if (diffCents < NOTE_JUMP_THRESHOLD_CENTS) {
+    state.consecutiveInvalidFrames = 0;
+    state.pendingJumpFreqs = [];
+    state.pendingJumpInvalidGap = 0;
+    state.recentFreqs.push(rawFreq);
+    if (state.recentFreqs.length > STABILIZATION_WINDOW_SIZE) {
+      state.recentFreqs.shift();
+    }
+    return {
+      kind: 'detected',
+      frequency: computeMedian(state.recentFreqs),
+      switchedNote: false,
+    };
+  }
+
+  // Salto significativo (>= 80 cents): exigir confirmación en frames coherentes
+  // para evitar saltos falsos por armónicos transitorios de un único frame
+  if (
+    state.pendingJumpFreqs.length === 0 ||
+    getCentsDistance(rawFreq, state.pendingJumpFreqs[0]) <
+      NOTE_JUMP_THRESHOLD_CENTS
+  ) {
+    state.pendingJumpFreqs.push(rawFreq);
+  } else {
+    state.pendingJumpFreqs = [rawFreq];
+  }
+  state.pendingJumpInvalidGap = 0;
+
+  if (state.pendingJumpFreqs.length >= JUMP_CONFIRMATION_FRAMES) {
+    state.recentFreqs = [...state.pendingJumpFreqs];
+    state.pendingJumpFreqs = [];
+    state.pendingJumpInvalidGap = 0;
+    state.consecutiveInvalidFrames = 0;
+    return {
+      kind: 'detected',
+      frequency: computeMedian(state.recentFreqs),
+      switchedNote: true,
+    };
+  }
+
+  // Primer frame de salto sin confirmar: no contamina recentFreqs ni sobreescribe la nota actual
+  return { kind: 'hold' };
+}
+
+export interface TunerEnvironment {
+  hasGetUserMedia: () => boolean;
+  getUserMedia: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  createAudioContext: () => AudioContext | null;
+  requestAnimationFrame: (callback: FrameRequestCallback) => number;
+  cancelAnimationFrame: (id: number) => void;
+  now: () => number;
+}
+
+export interface TunerControllerCallbacks {
+  onActiveChange: (active: boolean) => void;
+  onStartingChange: (starting: boolean) => void;
+  onErrorChange: (error: string | null) => void;
+  onMicMutedChange: (muted: boolean) => void;
+  onDetection: (result: PitchDetectionResult) => void;
+  onSilence: () => void;
+  onResetDetections: () => void;
+}
+
+function createBrowserTunerEnvironment(): TunerEnvironment {
+  return {
+    hasGetUserMedia: () =>
+      Boolean(
+        typeof navigator !== 'undefined' &&
+          navigator.mediaDevices &&
+          navigator.mediaDevices.getUserMedia
+      ),
+    getUserMedia: (constraints) =>
+      navigator.mediaDevices.getUserMedia(constraints),
+    createAudioContext: () => {
+      const AudioCtxClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      return AudioCtxClass ? new AudioCtxClass() : null;
+    },
+    requestAnimationFrame: (cb) => window.requestAnimationFrame(cb),
+    cancelAnimationFrame: (id) => window.cancelAnimationFrame(id),
+    now: () => Date.now(),
+  };
+}
+
+/**
+ * Controlador de ciclo de vida de audio para el afinador:
+ * - Garantiza un único loop requestAnimationFrame activo por instancia.
+ * - Previene activaciones concurrentes y fugas al desmontar durante getUserMedia / resume().
+ * - Gestiona eventos de AudioContext (suspended/closed) y MediaStreamTrack (ended/mute/unmute).
+ */
+export class TunerAudioController {
+  private readonly callbacks: TunerControllerCallbacks;
+  private readonly env: TunerEnvironment;
+
+  private audioCtx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private mediaStream: MediaStream | null = null;
+  private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private rafId: number | null = null;
+  private audioBuffer: Float32Array<ArrayBuffer> | null = null;
+  private cleanupListeners: (() => void) | null = null;
+
+  private readonly tracker: PitchTrackerState = createPitchTrackerState();
+  private sessionId = 0;
+  private isStarting = false;
+  private isActive = false;
+  private isDisposed = false;
+  private hasReportedSignal = false;
+
+  private isResumingCtx = false;
+  private resumeAttempts = 0;
+  private lastResumeAttemptAt = 0;
+  private hasSuspensionNotice = false;
+
+  constructor(
+    callbacks: TunerControllerCallbacks,
+    env: TunerEnvironment = createBrowserTunerEnvironment()
+  ) {
+    this.callbacks = callbacks;
+    this.env = env;
+  }
+
+  public getIsActive(): boolean {
+    return this.isActive;
+  }
+
+  public getIsStarting(): boolean {
+    return this.isStarting;
+  }
+
+  public async start(): Promise<void> {
+    if (this.isDisposed || this.isStarting || this.isActive) {
       return;
     }
 
-    let buffer = audioBufferRef.current;
-    if (!buffer || buffer.length !== analyser.fftSize) {
-      buffer = new Float32Array(analyser.fftSize);
-      audioBufferRef.current = buffer;
-    }
-    analyser.getFloatTimeDomainData(buffer);
+    this.callbacks.onErrorChange(null);
 
-    const freq = autoCorrelate(buffer, audioCtx.sampleRate);
-
-    if (freq !== -1) {
-      silenceCounterRef.current = 0;
-      setHasAudioSignal(true);
-
-      // Estabilización mediante mediana de las últimas 5 muestras válidas
-      const recent = recentFreqsRef.current;
-      recent.push(freq);
-      if (recent.length > 5) {
-        recent.shift();
-      }
-
-      // Ordenar para obtener la mediana y filtrar transitorios
-      const sorted = [...recent].sort((a, b) => a - b);
-      const medianFreq = sorted[Math.floor(sorted.length / 2)];
-
-      const pitchResult = getNoteFromFrequency(medianFreq);
-      if (pitchResult) {
-        setCurrentDetection(pitchResult);
-        // Persistir note, frequency, cents, inTune y tuningStatus como última medición
-        setLastValidDetection(pitchResult);
-      }
-    } else {
-      // Contador de histéresis (8 frames ~ 130ms) para cambio suave a estado de silencio
-      silenceCounterRef.current += 1;
-      if (silenceCounterRef.current > 8) {
-        setHasAudioSignal(false);
-        setCurrentDetection(null);
-        recentFreqsRef.current = [];
-        // NOTA: lastValidDetection con note, frequency, cents y status NO se borra
-      }
-    }
-
-    rafIdRef.current = requestAnimationFrame(updatePitch);
-  }, []);
-
-  /**
-   * Inicia el afinador pidiendo permiso de micrófono optimizado para instrumentos acústicos
-   */
-  const startTuner = async () => {
-    setErrorMessage(null);
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setErrorMessage('Tu navegador no permite utilizar el micrófono para el afinador.');
+    if (!this.env.hasGetUserMedia()) {
+      this.callbacks.onErrorChange(
+        'Tu navegador no permite utilizar el micrófono para el afinador.'
+      );
       return;
     }
+
+    this.isStarting = true;
+    this.callbacks.onStartingChange(true);
+    const sessionId = ++this.sessionId;
+
+    let stream: MediaStream | null = null;
+    let ctx: AudioContext | null = null;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      stream = await this.env.getUserMedia({
         audio: {
           echoCancellation: false,
           noiseSuppression: false,
@@ -166,68 +303,549 @@ export const Tuner: React.FC = () => {
         },
       });
 
-      mediaStreamRef.current = stream;
-
-      const AudioCtxClass =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-
-      if (!AudioCtxClass) {
-        setErrorMessage('Tu navegador no es compatible con el sistema de audio.');
+      if (this.isDisposed || this.sessionId !== sessionId) {
+        this.stopStreamTracks(stream);
         return;
       }
 
-      const ctx = new AudioCtxClass();
+      const audioTracks = stream.getAudioTracks();
+      if (
+        audioTracks.length === 0 ||
+        audioTracks.every((track) => track.readyState === 'ended')
+      ) {
+        this.stopStreamTracks(stream);
+        this.stop({
+          errorMessage: 'No encontramos un micrófono disponible.',
+        });
+        return;
+      }
+
+      ctx = this.env.createAudioContext();
+      if (!ctx) {
+        this.stopStreamTracks(stream);
+        this.stop({
+          errorMessage: 'Tu navegador no es compatible con el sistema de audio.',
+        });
+        return;
+      }
+
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
-      audioCtxRef.current = ctx;
+
+      if (this.isDisposed || this.sessionId !== sessionId) {
+        this.closeAudioContext(ctx);
+        this.stopStreamTracks(stream);
+        return;
+      }
 
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 4096;
-      analyserRef.current = analyser;
-      audioBufferRef.current = new Float32Array(analyser.fftSize);
 
       const source = ctx.createMediaStreamSource(stream);
       source.connect(analyser);
-      sourceNodeRef.current = source;
 
-      setIsActive(true);
-      rafIdRef.current = requestAnimationFrame(updatePitch);
+      this.mediaStream = stream;
+      this.audioCtx = ctx;
+      this.analyser = analyser;
+      this.sourceNode = source;
+      this.audioBuffer = new Float32Array(analyser.fftSize);
+      resetPitchTrackerState(this.tracker);
+      this.hasReportedSignal = false;
+      this.isResumingCtx = false;
+      this.resumeAttempts = 0;
+      this.lastResumeAttemptAt = 0;
+      this.hasSuspensionNotice = false;
+
+      this.attachSessionListeners(stream, ctx, sessionId);
+
+      const initiallyMuted = audioTracks.every((track) => track.muted);
+      this.isStarting = false;
+      this.isActive = true;
+
+      this.callbacks.onStartingChange(false);
+      this.callbacks.onMicMutedChange(initiallyMuted);
+      this.callbacks.onActiveChange(true);
+
+      this.scheduleNextFrame(sessionId);
     } catch (err: unknown) {
+      if (ctx && ctx !== this.audioCtx) {
+        this.closeAudioContext(ctx);
+      }
+      if (stream && stream !== this.mediaStream) {
+        this.stopStreamTracks(stream);
+      }
+
+      if (this.isDisposed || this.sessionId !== sessionId) {
+        return;
+      }
+
       console.warn('Error al acceder al micrófono:', err);
       const error = err as { name?: string };
 
+      let errorMessage = 'No pudimos iniciar el afinador. Intentá nuevamente.';
       if (
         error?.name === 'NotAllowedError' ||
         error?.name === 'PermissionDeniedError'
       ) {
-        setErrorMessage('Necesitamos acceso al micrófono para utilizar el afinador.');
+        errorMessage =
+          'Necesitamos acceso al micrófono para utilizar el afinador.';
       } else if (
         error?.name === 'NotFoundError' ||
         error?.name === 'DevicesNotFoundError'
       ) {
-        setErrorMessage('No encontramos un micrófono disponible.');
-      } else {
-        setErrorMessage('No pudimos iniciar el afinador. Intentá nuevamente.');
+        errorMessage = 'No encontramos un micrófono disponible.';
       }
 
-      stopTuner();
+      this.stop({ errorMessage });
+    } finally {
+      if (this.sessionId === sessionId && this.isStarting) {
+        this.isStarting = false;
+        if (!this.isDisposed) {
+          this.callbacks.onStartingChange(false);
+        }
+      }
     }
-  };
+  }
 
-  /**
-   * Limpieza al desmontar el componente (navegación)
-   */
-  useEffect(() => {
-    return () => {
-      stopTuner();
+  public stop(options?: {
+    errorMessage?: string | null;
+    silent?: boolean;
+  }): void {
+    // Invalida cualquier arranque o reanudación asincrónica en curso
+    this.sessionId += 1;
+
+    // 1. Cancelar requestAnimationFrame
+    if (this.rafId !== null) {
+      this.env.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    // 2. Remover listeners antes de detener pistas o cerrar el contexto
+    if (this.cleanupListeners) {
+      this.cleanupListeners();
+      this.cleanupListeners = null;
+    }
+
+    // 3. Detener y liberar todas las pistas del micrófono
+    if (this.mediaStream) {
+      this.stopStreamTracks(this.mediaStream);
+      this.mediaStream = null;
+    }
+
+    // 4. Desconectar nodos de audio
+    if (this.sourceNode) {
+      try {
+        this.sourceNode.disconnect();
+      } catch {
+        // Ignorar
+      }
+      this.sourceNode = null;
+    }
+
+    if (this.analyser) {
+      try {
+        this.analyser.disconnect();
+      } catch {
+        // Ignorar
+      }
+      this.analyser = null;
+    }
+
+    // 5. Cerrar AudioContext si existe
+    if (this.audioCtx) {
+      this.closeAudioContext(this.audioCtx);
+      this.audioCtx = null;
+    }
+
+    // 6. Reset completo de estados internos
+    this.audioBuffer = null;
+    resetPitchTrackerState(this.tracker);
+    this.isStarting = false;
+    this.isActive = false;
+    this.hasReportedSignal = false;
+    this.isResumingCtx = false;
+    this.resumeAttempts = 0;
+    this.lastResumeAttemptAt = 0;
+    this.hasSuspensionNotice = false;
+
+    if (!options?.silent && !this.isDisposed) {
+      this.callbacks.onStartingChange(false);
+      this.callbacks.onActiveChange(false);
+      this.callbacks.onMicMutedChange(false);
+      this.callbacks.onResetDetections();
+
+      if (options?.errorMessage !== undefined) {
+        this.callbacks.onErrorChange(options.errorMessage);
+      } else {
+        this.callbacks.onErrorChange(null);
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.isDisposed = true;
+    this.stop({ silent: true });
+  }
+
+  private stopStreamTracks(stream: MediaStream): void {
+    stream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch {
+        // Ignorar
+      }
+    });
+  }
+
+  private closeAudioContext(ctx: AudioContext): void {
+    if (ctx.state !== 'closed') {
+      try {
+        const result = ctx.close();
+        if (result && typeof result.catch === 'function') {
+          result.catch(() => {
+            // Ignorar
+          });
+        }
+      } catch {
+        // Ignorar
+      }
+    }
+  }
+
+  private attachSessionListeners(
+    stream: MediaStream,
+    ctx: AudioContext,
+    sessionId: number
+  ): void {
+    const cleanups: Array<() => void> = [];
+    const audioTracks = stream.getAudioTracks();
+
+    const handleTrackEnded = () => {
+      if (this.isDisposed || this.sessionId !== sessionId) {
+        return;
+      }
+      const tracks = stream.getAudioTracks();
+      if (
+        tracks.length <= 1 ||
+        tracks.every((track) => track.readyState === 'ended')
+      ) {
+        this.stop({
+          errorMessage:
+            'El micrófono se desconectó o dejó de estar disponible. Volvé a activar el afinador.',
+        });
+      }
     };
-  }, [stopTuner]);
+
+    const handleTrackMute = () => {
+      if (this.isDisposed || this.sessionId !== sessionId) {
+        return;
+      }
+      resetPitchTrackerState(this.tracker);
+      this.reportSilence();
+      this.callbacks.onMicMutedChange(true);
+    };
+
+    const handleTrackUnmute = () => {
+      if (this.isDisposed || this.sessionId !== sessionId) {
+        return;
+      }
+      const allMuted = stream.getAudioTracks().every((track) => track.muted);
+      this.callbacks.onMicMutedChange(allMuted);
+    };
+
+    audioTracks.forEach((track) => {
+      if (typeof track.addEventListener === 'function') {
+        track.addEventListener('ended', handleTrackEnded);
+        track.addEventListener('mute', handleTrackMute);
+        track.addEventListener('unmute', handleTrackUnmute);
+        cleanups.push(() => {
+          track.removeEventListener('ended', handleTrackEnded);
+          track.removeEventListener('mute', handleTrackMute);
+          track.removeEventListener('unmute', handleTrackUnmute);
+        });
+      }
+    });
+
+    const handleAudioCtxStateChange = () => {
+      if (
+        this.isDisposed ||
+        this.sessionId !== sessionId ||
+        this.audioCtx !== ctx
+      ) {
+        return;
+      }
+
+      if (ctx.state === 'closed') {
+        this.stop({
+          errorMessage:
+            'La sesión de audio se cerró inesperadamente. Volvé a activar el afinador.',
+        });
+      } else if (ctx.state === 'running') {
+        this.resumeAttempts = 0;
+        this.isResumingCtx = false;
+        if (this.hasSuspensionNotice) {
+          this.hasSuspensionNotice = false;
+          this.callbacks.onErrorChange(null);
+        }
+      } else if (ctx.state === 'suspended') {
+        resetPitchTrackerState(this.tracker);
+        this.reportSilence();
+        this.tryResumeAudioContext(ctx, sessionId);
+      }
+    };
+
+    if (typeof ctx.addEventListener === 'function') {
+      ctx.addEventListener('statechange', handleAudioCtxStateChange);
+      cleanups.push(() => {
+        ctx.removeEventListener('statechange', handleAudioCtxStateChange);
+      });
+    }
+
+    this.cleanupListeners = () => {
+      cleanups.forEach((fn) => {
+        try {
+          fn();
+        } catch {
+          // Ignorar
+        }
+      });
+    };
+  }
+
+  private tryResumeAudioContext(ctx: AudioContext, sessionId: number): void {
+    if (
+      this.isDisposed ||
+      this.sessionId !== sessionId ||
+      this.isResumingCtx ||
+      ctx.state !== 'suspended'
+    ) {
+      return;
+    }
+
+    if (this.resumeAttempts >= MAX_AUDIO_CTX_RESUME_ATTEMPTS) {
+      if (!this.hasSuspensionNotice) {
+        this.hasSuspensionNotice = true;
+        this.callbacks.onErrorChange(
+          'El audio fue pausado por el navegador. Tocá "Detener" y luego "Activar" para reanudar.'
+        );
+      }
+      return;
+    }
+
+    const now = this.env.now();
+    if (
+      this.resumeAttempts > 0 &&
+      now - this.lastResumeAttemptAt < AUDIO_CTX_RESUME_COOLDOWN_MS
+    ) {
+      return;
+    }
+
+    this.isResumingCtx = true;
+    this.resumeAttempts += 1;
+    this.lastResumeAttemptAt = now;
+
+    Promise.resolve(ctx.resume())
+      .then(() => {
+        this.isResumingCtx = false;
+        if (
+          this.isDisposed ||
+          this.sessionId !== sessionId ||
+          this.audioCtx !== ctx
+        ) {
+          return;
+        }
+
+        if (ctx.state === 'running') {
+          this.resumeAttempts = 0;
+          if (this.hasSuspensionNotice) {
+            this.hasSuspensionNotice = false;
+            this.callbacks.onErrorChange(null);
+          }
+        } else if (
+          this.resumeAttempts >= MAX_AUDIO_CTX_RESUME_ATTEMPTS &&
+          !this.hasSuspensionNotice
+        ) {
+          this.hasSuspensionNotice = true;
+          this.callbacks.onErrorChange(
+            'El audio fue pausado por el navegador. Tocá "Detener" y luego "Activar" para reanudar.'
+          );
+        }
+      })
+      .catch(() => {
+        this.isResumingCtx = false;
+        if (
+          this.isDisposed ||
+          this.sessionId !== sessionId ||
+          this.audioCtx !== ctx
+        ) {
+          return;
+        }
+        this.resumeAttempts = MAX_AUDIO_CTX_RESUME_ATTEMPTS;
+        this.hasSuspensionNotice = true;
+        this.callbacks.onErrorChange(
+          'El audio fue pausado por el navegador. Tocá "Detener" y luego "Activar" para reanudar.'
+        );
+      });
+  }
+
+  private reportSilence(): void {
+    if (this.hasReportedSignal) {
+      this.hasReportedSignal = false;
+      this.callbacks.onSilence();
+    }
+  }
+
+  private scheduleNextFrame(sessionId: number): void {
+    if (this.isDisposed || !this.isActive || this.sessionId !== sessionId) {
+      return;
+    }
+    if (this.rafId !== null) {
+      this.env.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.rafId = this.env.requestAnimationFrame(() =>
+      this.processFrame(sessionId)
+    );
+  }
+
+  private processFrame(sessionId: number): void {
+    this.rafId = null;
+
+    if (this.isDisposed || !this.isActive || this.sessionId !== sessionId) {
+      return;
+    }
+
+    const analyser = this.analyser;
+    const audioCtx = this.audioCtx;
+    const stream = this.mediaStream;
+
+    if (!analyser || !audioCtx || !stream) {
+      return;
+    }
+
+    // Verificar salud de la pista de micrófono
+    const audioTracks = stream.getAudioTracks();
+    if (
+      audioTracks.length === 0 ||
+      audioTracks.every((track) => track.readyState === 'ended')
+    ) {
+      this.stop({
+        errorMessage:
+          'El micrófono se desconectó o dejó de estar disponible. Volvé a activar el afinador.',
+      });
+      return;
+    }
+
+    // Verificar estado del AudioContext
+    if (audioCtx.state === 'closed') {
+      this.stop({
+        errorMessage:
+          'La sesión de audio se cerró inesperadamente. Volvé a activar el afinador.',
+      });
+      return;
+    }
+
+    if (audioCtx.state === 'suspended') {
+      resetPitchTrackerState(this.tracker);
+      this.reportSilence();
+      this.tryResumeAudioContext(audioCtx, sessionId);
+      this.scheduleNextFrame(sessionId);
+      return;
+    }
+
+    if (audioTracks.every((track) => track.muted)) {
+      resetPitchTrackerState(this.tracker);
+      this.reportSilence();
+      this.scheduleNextFrame(sessionId);
+      return;
+    }
+
+    let buffer = this.audioBuffer;
+    if (!buffer || buffer.length !== analyser.fftSize) {
+      buffer = new Float32Array(analyser.fftSize);
+      this.audioBuffer = buffer;
+    }
+    analyser.getFloatTimeDomainData(buffer);
+
+    const rawFreq = autoCorrelate(buffer, audioCtx.sampleRate);
+    const action = processPitchFrame(this.tracker, rawFreq);
+
+    if (action.kind === 'detected') {
+      const pitchResult = getNoteFromFrequency(action.frequency);
+      if (pitchResult) {
+        this.hasReportedSignal = true;
+        this.callbacks.onDetection(pitchResult);
+      }
+    } else if (action.kind === 'silence') {
+      // NOTA: lastValidDetection se conserva en el componente sin bloquear nuevas detecciones
+      this.reportSilence();
+    }
+
+    this.scheduleNextFrame(sessionId);
+  }
+}
+
+export const Tuner: React.FC = () => {
+  const [isActive, setIsActive] = useState<boolean>(false);
+  const [isStarting, setIsStarting] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isMicMuted, setIsMicMuted] = useState<boolean>(false);
+
+  // Detección activa en tiempo real (mientras hay señal válida)
+  const [currentDetection, setCurrentDetection] =
+    useState<PitchDetectionResult | null>(null);
+  // Última detección válida que conserva note, frequency, cents, inTune y tuningStatus en silencio
+  const [lastValidDetection, setLastValidDetection] =
+    useState<PitchDetectionResult | null>(null);
+  // Indicador de si el micrófono está recibiendo señal válida en este instante
+  const [hasAudioSignal, setHasAudioSignal] = useState<boolean>(false);
+
+  const controllerRef = useRef<TunerAudioController | null>(null);
+
+  useEffect(() => {
+    const controller = new TunerAudioController({
+      onActiveChange: setIsActive,
+      onStartingChange: setIsStarting,
+      onErrorChange: setErrorMessage,
+      onMicMutedChange: setIsMicMuted,
+      onDetection: (pitchResult) => {
+        setHasAudioSignal(true);
+        setCurrentDetection(pitchResult);
+        setLastValidDetection(pitchResult);
+      },
+      onSilence: () => {
+        setHasAudioSignal(false);
+        setCurrentDetection(null);
+      },
+      onResetDetections: () => {
+        setHasAudioSignal(false);
+        setCurrentDetection(null);
+        setLastValidDetection(null);
+      },
+    });
+
+    controllerRef.current = controller;
+
+    return () => {
+      controller.dispose();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+    };
+  }, []);
+
+  const stopTuner = useCallback(() => {
+    controllerRef.current?.stop();
+  }, []);
+
+  const startTuner = useCallback(() => {
+    void controllerRef.current?.start();
+  }, []);
 
   // Medición a renderizar: la detección activa en tiempo real o la última medición válida congelada
   const displayedResult = currentDetection || lastValidDetection;
+  const isShowingLastReading = isActive && Boolean(displayedResult) && !hasAudioSignal;
 
   // Posición del punto indicador en la barra (-50 cents a +50 cents)
   // Conserva la posición exacta de la aguja incluso durante el silencio
@@ -273,11 +891,12 @@ export const Tuner: React.FC = () => {
               id="btn-tuner-activate-header"
               type="button"
               aria-label="Activar afinador"
+              disabled={isStarting}
               onClick={startTuner}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8F3F8] hover:bg-indigo-50 text-[#00537A] text-xs font-semibold transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8F3F8] hover:bg-indigo-50 text-[#00537A] text-xs font-semibold transition cursor-pointer disabled:opacity-60 disabled:cursor-wait"
             >
               <Mic className="w-3.5 h-3.5" />
-              <span>Activar</span>
+              <span>{isStarting ? 'Activando...' : 'Activar'}</span>
             </button>
           )}
         </div>
@@ -378,33 +997,46 @@ export const Tuner: React.FC = () => {
                 <>
                   <span
                     id="tuner-detected-note"
-                    className={`text-3xl sm:text-4xl font-black tracking-tight ${
+                    className={`text-3xl sm:text-4xl font-black tracking-tight transition-opacity duration-150 ${
                       displayedResult.inTune
                         ? 'text-emerald-600'
                         : 'text-slate-900'
-                    }`}
+                    } ${isShowingLastReading ? 'opacity-65' : 'opacity-100'}`}
                   >
                     {displayedResult.note}
                   </span>
                   <span
                     id="tuner-detected-freq"
-                    className="text-xs font-semibold text-slate-400 font-mono"
+                    className={`text-xs font-semibold text-slate-400 font-mono transition-opacity duration-150 ${
+                      isShowingLastReading ? 'opacity-70' : 'opacity-100'
+                    }`}
                   >
                     {displayedResult.frequency} Hz
+                  </span>
+                  <span
+                    id="tuner-signal-status"
+                    className="text-[11px] font-medium text-slate-400 mt-0.5 min-h-[16px]"
+                  >
+                    {isMicMuted
+                      ? 'Micrófono silenciado'
+                      : isShowingLastReading
+                      ? 'Última lectura'
+                      : 'Señal activa'}
                   </span>
                 </>
               ) : (
                 <span className="text-xs font-semibold text-slate-400 animate-pulse">
-                  Tocá una nota...
+                  {isMicMuted ? 'Micrófono silenciado' : 'Tocá una nota...'}
                 </span>
               )
             ) : (
               <button
                 type="button"
+                disabled={isStarting}
                 onClick={startTuner}
-                className="text-xs font-bold text-[#4361EE] hover:underline cursor-pointer"
+                className="text-xs font-bold text-[#4361EE] hover:underline cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
-                Toca para activar
+                {isStarting ? 'Activando...' : 'Toca para activar'}
               </button>
             )}
           </div>
@@ -413,3 +1045,4 @@ export const Tuner: React.FC = () => {
     </div>
   );
 };
+
