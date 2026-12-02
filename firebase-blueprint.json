@@ -17,22 +17,6 @@
       },
       "required": ["uid", "name", "email", "role", "authProvider"]
     },
-    "TeacherAvailability": {
-      "title": "TeacherAvailability",
-      "description": "Franja horaria disponible configurada por un profesor",
-      "type": "object",
-      "properties": {
-        "teacherId": { "type": "string" },
-        "date": { "type": "string", "description": "Formato YYYY-MM-DD" },
-        "startTime": { "type": "string", "description": "Formato HH:mm" },
-        "duration": { "type": "number", "enum": [30, 45, 60] },
-        "status": { "type": "string", "enum": ["available", "booked"] },
-        "lessonId": { "type": "string", "description": "Identificador de la clase reservada" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["teacherId", "date", "startTime", "duration", "status"]
-    },
     "Lesson": {
       "title": "Lesson",
       "description": "Clase de música particular entre profesor y alumno con enlace de Google Meet",
@@ -44,7 +28,7 @@
         "date": { "type": "string", "format": "date-time" },
         "duration": { "type": "number", "enum": [30, 45, 60, 90] },
         "status": { "type": "string", "enum": ["scheduled", "in_progress", "completed", "cancelled"] },
-        "availabilityId": { "type": "string", "description": "Identificador del horario reservado" },
+        "availabilityId": { "type": "string", "description": "Campo opcional de compatibilidad histórica (arquitectura anterior de disponibilidad; no forma parte del flujo actual de reservas)" },
         "meetUrl": { "type": "string" },
         "meetSpaceName": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -125,10 +109,6 @@
     "/users/{userId}": {
       "entity": "User",
       "description": "Documentos de usuarios identificados por su UID de Firebase Authentication."
-    },
-    "/teacherAvailability/{availabilityId}": {
-      "entity": "TeacherAvailability",
-      "description": "Colección de horarios y franjas de disponibilidad configuradas por los profesores."
     },
     "/teacherRecurringSlots/{recurringSlotId}": {
       "entity": "TeacherRecurringSlot",

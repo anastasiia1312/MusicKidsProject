@@ -3,10 +3,10 @@
  * INTEGRACIÓN DE EXCEPCIONES Y VACACIONES EN LA CREACIÓN DE DISPONIBILIDADES
  *
  * Verificaciones obligatorias:
- * 1. Horario puntual dentro de vacaciones.
- * 2. Horario puntual en blocked_date.
- * 3. Horario puntual que coincide con blocked_slot (superposición).
- * 4. Horario puntual fuera del intervalo bloqueado.
+ * 1. Ocurrencia recurrente dentro de vacaciones históricas (isDateCoveredByVacation / isDateBlocked / calculateMonthlyOccurrences).
+ * 2. Ocurrencia recurrente en blocked_date (isDateBlocked / isSlotBlocked / calculateMonthlyOccurrences).
+ * 3. Ocurrencia recurrente afectada por blocked_slot y detección de solapamiento total/parcial.
+ * 4. Horarios del mismo día fuera del intervalo de un blocked_slot permanecen disponibles.
  * 5. Horario recurrente cuya primera semana coincide con vacaciones (la regla se crea y la ocurrencia se oculta).
  * 6. Horario recurrente con vacaciones futuras (la regla se preserva, solo se oculta en la fecha de vacación).
  * 7. Restauración tras eliminar excepción (recálculo inmediato sin duplicados).
@@ -16,12 +16,15 @@
  */
 
 import {
-  checkPunctualSlotExceptionConflict,
   isDateCoveredByVacation,
   isDateBlocked,
   isSlotBlocked,
 } from '../src/services/teacherScheduleExceptionService';
 import { hasIntervalOverlap } from '../src/services/recurringScheduleService';
+import {
+  calculateMonthlyOccurrences,
+  checkSelectedRulesOverlap,
+} from '../src/services/monthlyBookingService';
 import type { TeacherScheduleException } from '../src/types/scheduleException';
 import type { TeacherRecurringSlot } from '../src/types/recurringSchedule';
 
@@ -101,92 +104,123 @@ async function runTests() {
     },
   ];
 
-  // TEST 1: Horario puntual dentro de vacaciones
+  const refBeforeNov = { dateStr: '2026-10-15', currentMinutes: 600 };
+
+  // TEST 1: Ocurrencia dentro de vacaciones históricas
   {
-    const res = checkPunctualSlotExceptionConflict({
-      date: '2026-11-12',
-      startTime: '15:00',
-      duration: 60,
+    const covered = isDateCoveredByVacation('2026-11-12', mockExceptions);
+    const blocked = isDateBlocked('2026-11-12', mockExceptions);
+    const preview = calculateMonthlyOccurrences({
+      year: 2026,
+      month: 11,
+      selectedRules: [mockRecurringSlots[0]], // Martes 16:00 (10 y 17 nov dentro de vacaciones 10..20)
       exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
+      targetClassesPerWeek: 1,
+      referenceNow: refBeforeNov,
     });
+    const vacOcc10 = preview.occurrences.find((o) => o.date === '2026-11-10');
+    const vacOcc17 = preview.occurrences.find((o) => o.date === '2026-11-17');
+
     assert(
-      res.hasConflict &&
-      res.conflictType === 'vacation' &&
-      res.errorMessage === 'No podés crear un horario disponible durante tus vacaciones.',
-      'Horario puntual dentro de vacaciones es bloqueado con el mensaje específico requerido'
+      covered?.id === 'exc-vacation-nov' &&
+      blocked?.type === 'vacation' &&
+      vacOcc10?.status === 'vacation' &&
+      vacOcc17?.status === 'vacation' &&
+      preview.isFullyAvailable === false,
+      'Fecha dentro de vacaciones históricas es bloqueada por excepciones activas y vista previa mensual'
     );
   }
 
-  // TEST 2: Horario puntual en blocked_date
+  // TEST 2: Ocurrencia en blocked_date (día completo bloqueado)
   {
-    const res = checkPunctualSlotExceptionConflict({
-      date: '2026-11-25',
+    const wedSlot: TeacherRecurringSlot = {
+      id: 'rec-wed-10',
+      teacherId: 'profesor-1',
+      dayOfWeek: 3, // Miércoles (2026-11-25)
       startTime: '10:00',
+      endTime: '10:45',
       duration: 45,
+      isActive: true,
+      originDate: '2026-11-01',
+    };
+    const dateBlock = isDateBlocked('2026-11-25', mockExceptions);
+    const slotBlock = isSlotBlocked('2026-11-25', 'rec-wed-10', '10:00', mockExceptions);
+    const preview = calculateMonthlyOccurrences({
+      year: 2026,
+      month: 11,
+      selectedRules: [wedSlot],
       exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
+      targetClassesPerWeek: 1,
+      referenceNow: refBeforeNov,
     });
+    const occ25 = preview.occurrences.find((o) => o.date === '2026-11-25');
+
     assert(
-      res.hasConflict &&
-      res.conflictType === 'blocked_date' &&
-      res.errorMessage === 'Esta fecha está bloqueada en tu calendario.',
-      'Horario puntual en fecha bloqueada completa es bloqueado con el mensaje específico requerido'
+      dateBlock?.type === 'blocked_date' &&
+      slotBlock?.type === 'blocked_date' &&
+      occ25?.status === 'blocked_date' &&
+      preview.isFullyAvailable === false,
+      'Fecha con blocked_date bloquea toda la jornada en evaluación directa y en proyección mensual'
     );
   }
 
-  // TEST 3: Horario puntual que coincide con blocked_slot (superposición de intervalos)
+  // TEST 3: Ocurrencia afectada por blocked_slot y superposición total/parcial
   {
-    // Superposición total (16:00 a 17:00)
-    const resTotal = checkPunctualSlotExceptionConflict({
-      date: '2026-11-24',
-      startTime: '16:00',
-      duration: 60,
+    const blocked = isSlotBlocked('2026-11-24', 'rec-tue-16', '16:00', mockExceptions);
+    const preview = calculateMonthlyOccurrences({
+      year: 2026,
+      month: 11,
+      selectedRules: [mockRecurringSlots[0]],
       exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
+      targetClassesPerWeek: 1,
+      referenceNow: refBeforeNov,
     });
+    const occ24 = preview.occurrences.find((o) => o.date === '2026-11-24');
 
-    // Superposición parcial dentro del intervalo (16:30 a 17:00, 30 min)
-    const resPartial = checkPunctualSlotExceptionConflict({
-      date: '2026-11-24',
-      startTime: '16:30',
-      duration: 30,
-      exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
-    });
+    // Superposición total (16:00-17:00) y parcial (16:30-17:00) contra la franja bloqueada 16:00-17:00
+    const overlapTotal = hasIntervalOverlap('16:00', 60, '16:00', 60);
+    const overlapPartial = hasIntervalOverlap('16:30', 30, '16:00', 60);
 
     assert(
-      resTotal.hasConflict &&
-      resTotal.conflictType === 'blocked_slot' &&
-      resTotal.errorMessage === 'Este horario coincide con una franja bloqueada para esta fecha.' &&
-      resPartial.hasConflict &&
-      resPartial.conflictType === 'blocked_slot',
-      'Horario puntual que solapa con un blocked_slot es bloqueado impidiendo eludir la excepción'
+      blocked?.type === 'blocked_slot' &&
+      occ24?.status === 'blocked_slot' &&
+      overlapTotal === true &&
+      overlapPartial === true,
+      'blocked_slot bloquea la ocurrencia exacta y la lógica de intervalos detecta superposiciones totales y parciales'
     );
   }
 
-  // TEST 4: Horario puntual fuera del intervalo bloqueado en esa misma fecha
+  // TEST 4: Horarios del mismo día fuera del intervalo bloqueado por blocked_slot
   {
-    // Mismo día (2026-11-24), pero en horario antes (14:00 - 15:00) y después (18:00 - 19:00)
-    const resBefore = checkPunctualSlotExceptionConflict({
-      date: '2026-11-24',
+    const tue14Slot: TeacherRecurringSlot = {
+      id: 'rec-tue-14',
+      teacherId: 'profesor-1',
+      dayOfWeek: 2,
       startTime: '14:00',
+      endTime: '15:00',
       duration: 60,
+      isActive: true,
+      originDate: '2026-11-01',
+    };
+    const dateBlocked24 = isDateBlocked('2026-11-24', mockExceptions);
+    const beforeBlocked = isSlotBlocked('2026-11-24', 'rec-tue-14', '14:00', mockExceptions);
+    const afterBlocked = isSlotBlocked('2026-11-24', 'rec-tue-18', '18:00', mockExceptions);
+    const previewTue14 = calculateMonthlyOccurrences({
+      year: 2026,
+      month: 11,
+      selectedRules: [tue14Slot],
       exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
+      targetClassesPerWeek: 1,
+      referenceNow: refBeforeNov,
     });
-
-    const resAfter = checkPunctualSlotExceptionConflict({
-      date: '2026-11-24',
-      startTime: '18:00',
-      duration: 60,
-      exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
-    });
+    const occ24Tue14 = previewTue14.occurrences.find((o) => o.date === '2026-11-24');
 
     assert(
-      !resBefore.hasConflict && !resAfter.hasConflict,
-      'Horario puntual fuera del intervalo del blocked_slot es permitido (no bloquea indiscriminadamente todo el día)'
+      dateBlocked24 === undefined &&
+      beforeBlocked === undefined &&
+      afterBlocked === undefined &&
+      occ24Tue14?.status === 'available',
+      'Horarios fuera del intervalo del blocked_slot permanecen disponibles (no bloquea indiscriminadamente todo el día)'
     );
   }
 
@@ -245,18 +279,19 @@ async function runTests() {
     // Lista sin la excepción blocked_slot del 24 de nov
     const restoredExceptions = mockExceptions.filter((e) => e.id !== 'exc-blocked-slot-24');
 
-    const resRestored = checkPunctualSlotExceptionConflict({
-      date: '2026-11-24',
-      startTime: '16:00',
-      duration: 60,
-      exceptions: restoredExceptions,
-      recurringSlots: mockRecurringSlots,
-    });
-
     const isStillBlocked = isSlotBlocked('2026-11-24', 'rec-tue-16', '16:00', restoredExceptions);
+    const previewRestored = calculateMonthlyOccurrences({
+      year: 2026,
+      month: 11,
+      selectedRules: [mockRecurringSlots[0]],
+      exceptions: restoredExceptions,
+      targetClassesPerWeek: 1,
+      referenceNow: refBeforeNov,
+    });
+    const occ24Restored = previewRestored.occurrences.find((o) => o.date === '2026-11-24');
 
     assert(
-      !resRestored.hasConflict && isStillBlocked === undefined,
+      isStillBlocked === undefined && occ24Restored?.status === 'available',
       'Restablecimiento: al eliminar la excepción, la disponibilidad se recalcula inmediatamente permitiendo el horario'
     );
   }
@@ -294,36 +329,24 @@ async function runTests() {
     const exceptionsWithCrossYear = [...mockExceptions, crossYearVacation];
 
     // Fecha a fin de año (2026-12-30)
-    const resDec = checkPunctualSlotExceptionConflict({
-      date: '2026-12-30',
-      startTime: '10:00',
-      duration: 60,
-      exceptions: exceptionsWithCrossYear,
-      recurringSlots: mockRecurringSlots,
-    });
+    const coveredDec = isDateCoveredByVacation('2026-12-30', exceptionsWithCrossYear);
+    const blockedDec = isDateBlocked('2026-12-30', exceptionsWithCrossYear);
 
     // Fecha a inicio de año nuevo (2027-01-02)
-    const resJan = checkPunctualSlotExceptionConflict({
-      date: '2027-01-02',
-      startTime: '10:00',
-      duration: 60,
-      exceptions: exceptionsWithCrossYear,
-      recurringSlots: mockRecurringSlots,
-    });
+    const coveredJan = isDateCoveredByVacation('2027-01-02', exceptionsWithCrossYear);
+    const blockedJan = isDateBlocked('2027-01-02', exceptionsWithCrossYear);
 
     // Fecha después de concluir vacaciones (2027-01-06)
-    const resAfterJan = checkPunctualSlotExceptionConflict({
-      date: '2027-01-06',
-      startTime: '10:00',
-      duration: 60,
-      exceptions: exceptionsWithCrossYear,
-      recurringSlots: mockRecurringSlots,
-    });
+    const coveredAfterJan = isDateCoveredByVacation('2027-01-06', exceptionsWithCrossYear);
+    const blockedAfterJan = isDateBlocked('2027-01-06', exceptionsWithCrossYear);
 
     assert(
-      resDec.hasConflict &&
-      resJan.hasConflict &&
-      !resAfterJan.hasConflict,
+      Boolean(coveredDec) &&
+      Boolean(blockedDec) &&
+      Boolean(coveredJan) &&
+      Boolean(blockedJan) &&
+      coveredAfterJan === undefined &&
+      blockedAfterJan === undefined,
       'Vacaciones que cruzan meses o años evalúan correctamente los intervalos cronológicos ISO'
     );
   }
@@ -331,36 +354,30 @@ async function runTests() {
   // TEST 10: Intervalos consecutivos sin conflicto (intervalos semiabiertos)
   {
     // Slot bloqueado: 16:00 a 17:00 (duración 60)
-    // Caso 1: Horario inmediatamente consecutivo después: 17:00 a 18:00
-    const resConsecutiveAfter = checkPunctualSlotExceptionConflict({
-      date: '2026-11-24',
-      startTime: '17:00',
-      duration: 60,
-      exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
-    });
-
-    // Caso 2: Horario inmediatamente consecutivo antes: 15:00 a 16:00
-    const resConsecutiveBefore = checkPunctualSlotExceptionConflict({
-      date: '2026-11-24',
-      startTime: '15:00',
-      duration: 60,
-      exceptions: mockExceptions,
-      recurringSlots: mockRecurringSlots,
-    });
+    // Casos consecutivos: 15:00 a 16:00 y 17:00 a 18:00
+    const blockedBefore = isSlotBlocked('2026-11-24', 'rec-tue-15', '15:00', mockExceptions);
+    const blockedAfter = isSlotBlocked('2026-11-24', 'rec-tue-17', '17:00', mockExceptions);
 
     // Verificación matemática directa con hasIntervalOverlap
-    // [15:00, 16:00) vs [16:00, 17:00) -> 15:00 < 17:00 (T) pero 16:00 < 16:00 (F) -> No solapan
+    // [15:00, 16:00) vs [16:00, 17:00) -> No solapan
     const overlapBefore = hasIntervalOverlap('15:00', 60, '16:00', 60);
-    // [16:00, 17:00) vs [17:00, 18:00) -> 16:00 < 18:00 (T) pero 17:00 < 17:00 (F) -> No solapan
+    // [16:00, 17:00) vs [17:00, 18:00) -> No solapan
     const overlapAfter = hasIntervalOverlap('16:00', 60, '17:00', 60);
 
+    // Verificación con reglas recurrentes consecutivas del mismo día
+    const consecutiveRulesOverlap = checkSelectedRulesOverlap([
+      { ...mockRecurringSlots[0], id: 'rec-tue-15', startTime: '15:00', endTime: '16:00', duration: 60 },
+      mockRecurringSlots[0],
+      { ...mockRecurringSlots[0], id: 'rec-tue-17', startTime: '17:00', endTime: '18:00', duration: 60 },
+    ]);
+
     assert(
-      !resConsecutiveAfter.hasConflict &&
-      !resConsecutiveBefore.hasConflict &&
+      blockedBefore === undefined &&
+      blockedAfter === undefined &&
       !overlapBefore &&
-      !overlapAfter,
-      'Intervalos semiabiertos [startA, endA) y [startB, endB): horarios consecutivos exactos NO se bloquean'
+      !overlapAfter &&
+      consecutiveRulesOverlap.hasOverlap === false,
+      'Intervalos semiabiertos [startA, endA) y [startB, endB): horarios consecutivos exactos NO se bloquean ni se superponen'
     );
   }
 

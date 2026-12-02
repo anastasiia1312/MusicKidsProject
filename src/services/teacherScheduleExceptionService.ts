@@ -17,9 +17,7 @@ import type {
   ScheduleExceptionType,
 } from '../types/scheduleException';
 import type { Lesson } from '../types/lesson';
-import type { TeacherRecurringSlot } from '../types/recurringSchedule';
 import { populateLessonUsers } from './lessonService';
-import { hasIntervalOverlap } from './recurringScheduleService';
 
 export const EXCEPTIONS_COLLECTION = 'teacherScheduleExceptions';
 
@@ -410,95 +408,3 @@ export function getBuenosAiresTodayDateStr(): string {
   });
   return formatter.format(new Date());
 }
-
-export interface PunctualSlotConflictParams {
-  date: string; // YYYY-MM-DD
-  startTime: string; // HH:mm
-  duration: number; // en minutos (30, 45, 60)
-  exceptions: TeacherScheduleException[];
-  recurringSlots: TeacherRecurringSlot[];
-}
-
-export interface PunctualSlotConflictResult {
-  hasConflict: boolean;
-  conflictType?: 'vacation' | 'blocked_date' | 'blocked_slot';
-  errorMessage?: string;
-  exception?: TeacherScheduleException;
-}
-
-/**
- * Valida si un horario puntual propuesto ("Solo esta fecha") entra en conflicto con
- * las excepciones y vacaciones registradas del profesor.
- *
- * Reglas evaluadas:
- * 1. Si la fecha cae dentro de un período 'vacation', impide la creación:
- *    -> "No podés crear un horario disponible durante tus vacaciones."
- * 2. Si existe un 'blocked_date' para esa fecha, impide la creación:
- *    -> "Esta fecha está bloqueada en tu calendario."
- * 3. Si existe un 'blocked_slot' en esa fecha para una ocurrencia recurrente,
- *    resuelve el intervalo real de la regla recurrente (o targetTime) e impide la creación
- *    únicamente si los intervalos se superponen en formato semiabierto [startA, endA) vs [startB, endB):
- *    (startA < endB && startB < endA).
- *    Los intervalos consecutivos (ej. 16:00-17:00 y 17:00-18:00) NO se superponen y son permitidos.
- *    -> "Este horario coincide con una franja bloqueada para esta fecha."
- */
-export function checkPunctualSlotExceptionConflict(
-  params: PunctualSlotConflictParams
-): PunctualSlotConflictResult {
-  const { date, startTime, duration, exceptions, recurringSlots } = params;
-
-  if (!date || !startTime || !duration || !exceptions || exceptions.length === 0) {
-    return { hasConflict: false };
-  }
-
-  // 1. Comprobar si la fecha está dentro de un período de vacaciones
-  const vacationEx = isDateCoveredByVacation(date, exceptions);
-  if (vacationEx) {
-    return {
-      hasConflict: true,
-      conflictType: 'vacation',
-      errorMessage: 'No podés crear un horario disponible durante tus vacaciones.',
-      exception: vacationEx,
-    };
-  }
-
-  // 2. Comprobar si existe bloqueo de fecha completa (blocked_date)
-  const blockedDateEx = exceptions.find(
-    (ex) => ex.type === 'blocked_date' && ex.startDate === date
-  );
-  if (blockedDateEx) {
-    return {
-      hasConflict: true,
-      conflictType: 'blocked_date',
-      errorMessage: 'Esta fecha está bloqueada en tu calendario.',
-      exception: blockedDateEx,
-    };
-  }
-
-  // 3. Comprobar si existe un horario específico bloqueado en esa fecha (blocked_slot)
-  const blockedSlotsOnDate = exceptions.filter(
-    (ex) => ex.type === 'blocked_slot' && ex.startDate === date
-  );
-
-  for (const ex of blockedSlotsOnDate) {
-    // Resolver la regla recurrente correspondiente a este bloqueo
-    const matchingRule = recurringSlots.find((r) => r.id === ex.recurringSlotId);
-    const ruleStart = matchingRule ? matchingRule.startTime : ex.targetTime;
-    const ruleDuration = matchingRule ? matchingRule.duration : 60;
-
-    if (ruleStart) {
-      const overlaps = hasIntervalOverlap(startTime, duration, ruleStart, ruleDuration);
-      if (overlaps) {
-        return {
-          hasConflict: true,
-          conflictType: 'blocked_slot',
-          errorMessage: 'Este horario coincide con una franja bloqueada para esta fecha.',
-          exception: ex,
-        };
-      }
-    }
-  }
-
-  return { hasConflict: false };
-}
-

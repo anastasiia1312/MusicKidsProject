@@ -5,7 +5,7 @@
  * Verifica los 10 casos obligatorios:
  * 1. Slot vigente desde diciembre: NO aparece al seleccionar noviembre.
  * 2. Mismo slot aparece en diciembre si todas sus fechas están disponibles.
- * 3. Slot ocupado (clase/reserva confirmada o teacherAvailability booked): NO aparece.
+ * 3. Slot ocupado (clase manual o reserva confirmada vía activeLocks / disponibilidad pública): NO aparece.
  * 4. Slot con una sola fecha bloqueada (blocked_date, blocked_slot o vacation): NO aparece para reserva mensual completa.
  * 5. Slot con reserva pendiente de pago (retención 24h activa): NO aparece mientras la retención esté activa.
  * 6. Slot liberado tras expiración de reserva (24h vencidas): vuelve a aparecer al refrescar disponibilidad.
@@ -27,7 +27,6 @@ import {
 import { validateMonthlyBookingOnServer } from '../src/services/monthlyBookingConfirmationService';
 import type { TeacherRecurringSlot } from '../src/types/recurringSchedule';
 import type { TeacherScheduleException } from '../src/types/scheduleException';
-import type { TeacherAvailability } from '../src/types/availability';
 import type { TeacherSlotLock } from '../src/types/monthlyBooking';
 import type { UserProfile } from '../src/types/auth';
 
@@ -108,7 +107,6 @@ const availableInNov1 = filterAvailableRecurringSlotsForMonth({
   month: 11,
   recurringSlots: [slotDecStartMonday],
   exceptions: [],
-  availabilitySlots: [],
   activeLocks: [],
   referenceNow: refOct2026,
 });
@@ -127,7 +125,6 @@ const availableInDec2 = filterAvailableRecurringSlotsForMonth({
   month: 12,
   recurringSlots: [slotDecStartMonday],
   exceptions: [],
-  availabilitySlots: [],
   activeLocks: [],
   referenceNow: refOct2026,
 });
@@ -142,18 +139,22 @@ assert(
 // PRUEBA 3: Slot ocupado NO aparece
 // =========================================================================
 // En noviembre 2026 los miércoles son: 4, 11, 18, 25.
-const bookedAvailabilityNov: TeacherAvailability[] = [
-  {
-    id: 'avail-booked-wed',
-    teacherId: 'teacher-1',
-    date: '2026-11-11',
-    startTime: '17:00',
-    duration: 45,
-    status: 'booked',
-  },
-];
+// Ocupación por clase manual (solapamiento parcial 17:15-18:00 con 17:00-17:45) recibida vía disponibilidad pública sanitizada
+const manualLessonLockNov: TeacherSlotLock = {
+  id: 'lock-manual-wed',
+  teacherId: 'teacher-1',
+  date: '2026-11-11',
+  startTime: '17:15',
+  endTime: '18:00',
+  duration: 45,
+  bookingType: 'monthly',
+  bookingId: 'occupied',
+  studentId: 'occupied',
+  createdAt: null,
+  expiresAt: null,
+};
 
-// También probar ocupación proveniente de teacherDailySchedule/lessons sanitizado (sin expiresAt = confirmado)
+// También probar ocupación proveniente de reserva mensual confirmada en teacherDailySchedule/lessons sanitizado (sin expiresAt = confirmado)
 const confirmedLockNov: TeacherSlotLock[] = [
   {
     id: 'lock-confirmed-fri',
@@ -175,14 +176,13 @@ const availableAfterOccupied3 = filterAvailableRecurringSlotsForMonth({
   month: 11,
   recurringSlots: [slotNovValidWednesday, slotNovValidFriday, slotNovValidSaturday],
   exceptions: [],
-  availabilitySlots: bookedAvailabilityNov,
-  activeLocks: confirmedLockNov,
+  activeLocks: [manualLessonLockNov, ...confirmedLockNov],
   referenceNow: refOct2026,
 });
 
 assert(
   availableAfterOccupied3.length === 1 && availableAfterOccupied3[0].id === 'slot-nov-sat-1000',
-  '3. Slots ocupados (teacherAvailability booked o reserva confirmada) NO aparecen; libre sí aparece',
+  '3. Slots ocupados (clase manual con solapamiento parcial o reserva confirmada vía activeLocks) NO aparecen; libre sí aparece',
   `Recibido: ${availableAfterOccupied3.map((s) => s.id).join(', ')}`
 );
 
@@ -215,7 +215,6 @@ const availableAfterSingleBlock4 = filterAvailableRecurringSlotsForMonth({
   month: 11,
   recurringSlots: [slotNovValidWednesday, slotNovValidFriday, slotNovValidSaturday],
   exceptions: exceptionsTest4,
-  availabilitySlots: [],
   activeLocks: [],
   blockedDates: ['2026-11-21'], // Sábado bloqueado desde disponibilidad pública
   referenceNow: refOct2026,
@@ -251,7 +250,6 @@ const availableDuringHold5 = filterAvailableRecurringSlotsForMonth({
   month: 11,
   recurringSlots: [slotNovValidWednesday, slotNovValidFriday],
   exceptions: [],
-  availabilitySlots: [],
   activeLocks: active24hHold,
   referenceNow: refOct2026,
 });
@@ -276,7 +274,6 @@ const availableAfterExpiry6 = filterAvailableRecurringSlotsForMonth({
   month: 11,
   recurringSlots: [slotNovValidWednesday, slotNovValidFriday],
   exceptions: [],
-  availabilitySlots: [],
   activeLocks: active24hHold,
   referenceNow: refAfter24hExpiry,
 });
@@ -332,7 +329,6 @@ const availableValidityCheck7 = filterAvailableRecurringSlotsForMonth({
     slotNovValidSaturday, // Único 100% vigente todo noviembre 2026
   ],
   exceptions: [],
-  availabilitySlots: [],
   activeLocks: [],
   referenceNow: refOct2026,
 });
@@ -379,7 +375,6 @@ const poolSlots8 = filterAvailableRecurringSlotsForMonth({
     slotNovValidSaturday,
   ],
   exceptions: [],
-  availabilitySlots: [],
   activeLocks: [],
   referenceNow: refOct2026,
 });
@@ -393,7 +388,6 @@ const freq1Preview = calculateMonthlyOccurrences({
   month: 11,
   selectedRules: [slotNovValidWednesday],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: refOct2026,
 });
@@ -403,7 +397,6 @@ const freq2Preview = calculateMonthlyOccurrences({
   month: 11,
   selectedRules: [slotNovValidWednesday, slotNovValidFriday],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 2,
   referenceNow: refOct2026,
 });
@@ -413,7 +406,6 @@ const freq3Preview = calculateMonthlyOccurrences({
   month: 11,
   selectedRules: [slotNovValidWednesday, slotNovValidFriday, slotNovValidSaturday],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 3,
   referenceNow: refOct2026,
 });
@@ -459,7 +451,6 @@ const offeredInNov9 = filterAvailableRecurringSlotsForMonth({
       reason: 'Bloqueo',
     },
   ],
-  availabilitySlots: [],
   activeLocks: confirmedLockNov,
   referenceNow: refOct2026,
 });
@@ -478,7 +469,6 @@ const previewOffered9 = calculateMonthlyOccurrences({
       reason: 'Bloqueo',
     },
   ],
-  availabilitySlots: [],
   activeLocks: confirmedLockNov,
   targetClassesPerWeek: offeredInNov9.length,
   referenceNow: refOct2026,
@@ -539,7 +529,6 @@ const serverRejectOrigin = validateMonthlyBookingOnServer(
     teacherProfile: mockTeacher,
     recurringSlots: [slotDecStartMonday],
     exceptions: [],
-    bookedAvailabilities: [],
     existingLessons: [],
     existingLocks: [],
     referenceNow: refOct2026,
@@ -558,7 +547,6 @@ const serverRejectLock = validateMonthlyBookingOnServer(
     teacherProfile: mockTeacher,
     recurringSlots: [slotNovValidWednesday],
     exceptions: [],
-    bookedAvailabilities: [],
     existingLessons: [],
     existingLocks: active24hHold,
     referenceNow: refOct2026,

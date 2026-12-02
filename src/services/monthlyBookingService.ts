@@ -1,6 +1,5 @@
 import type { TeacherRecurringSlot } from '../types/recurringSchedule';
 import type { TeacherScheduleException } from '../types/scheduleException';
-import type { TeacherAvailability } from '../types/availability';
 import type { MonthlyPlan } from '../types/auth';
 import type {
   MonthlyOccurrencePreview,
@@ -162,7 +161,6 @@ export interface CalculateMonthlyOccurrencesParams {
   month: number; // 1 a 12
   selectedRules: TeacherRecurringSlot[];
   exceptions: TeacherScheduleException[];
-  availabilitySlots: TeacherAvailability[];
   targetClassesPerWeek: number; // 1, 2 o 3
   referenceNow?: { dateStr: string; currentMinutes: number; nowDate?: Date };
   activeLocks?: TeacherSlotLock[];
@@ -217,7 +215,6 @@ export function calculateMonthlyOccurrences(
     month,
     selectedRules,
     exceptions,
-    availabilitySlots,
     targetClassesPerWeek,
     blockedDates,
   } = params;
@@ -319,54 +316,34 @@ export function calculateMonthlyOccurrences(
               conflictReason = `Horario pausado para esta fecha (${blockedSlot.reason || 'Excepción puntual'}).`;
               exceptionId = blockedSlot.id;
             }
-            // 6. Comprobar si ya existe una clase o franja ocupada en teacherAvailability
-            else {
-              const bookedSlot = availabilitySlots.find((slot) => {
-                if (slot.date !== dateStr) return false;
-                // Si el slot está marcado como booked
-                if (slot.status === 'booked') {
-                  return hasIntervalOverlap(
-                    rule.startTime,
-                    rule.duration,
-                    slot.startTime,
-                    slot.duration
-                  );
+            // 6. Comprobar si ya existe una franja ocupada o reserva temporal activa (teacherSlotLocks / disponibilidad pública)
+            else if (params.activeLocks && params.activeLocks.length > 0) {
+              const nowTime = params.referenceNow?.nowDate
+                ? params.referenceNow.nowDate.getTime()
+                : Date.now();
+
+              const activeLock = params.activeLocks.find((lock) => {
+                if (lock.date !== dateStr) return false;
+                // Si el lock expiró (24 horas transcurridas), NO bloquea la disponibilidad
+                if (lock.expiresAt) {
+                  const expMs = lock.expiresAt?.toDate
+                    ? lock.expiresAt.toDate().getTime()
+                    : new Date(lock.expiresAt).getTime();
+                  if (!isNaN(expMs) && nowTime >= expMs) return false;
                 }
-                return false;
+                return hasIntervalOverlap(
+                  rule.startTime,
+                  rule.duration,
+                  lock.startTime,
+                  resolveLockDurationMinutes(lock)
+                );
               });
 
-              if (bookedSlot) {
+              if (activeLock) {
                 status = 'occupied';
-                statusLabel = 'Ocupada';
-                conflictReason = 'Este horario ya se encuentra reservado por otro alumno.';
-              } else if (params.activeLocks && params.activeLocks.length > 0) {
-                const nowTime = params.referenceNow?.nowDate
-                  ? params.referenceNow.nowDate.getTime()
-                  : Date.now();
-
-                const activeLock = params.activeLocks.find((lock) => {
-                  if (lock.date !== dateStr) return false;
-                  // Si el lock expiró (24 horas transcurridas), NO bloquea la disponibilidad
-                  if (lock.expiresAt) {
-                    const expMs = lock.expiresAt?.toDate
-                      ? lock.expiresAt.toDate().getTime()
-                      : new Date(lock.expiresAt).getTime();
-                    if (!isNaN(expMs) && nowTime >= expMs) return false;
-                  }
-                  return hasIntervalOverlap(
-                    rule.startTime,
-                    rule.duration,
-                    lock.startTime,
-                    resolveLockDurationMinutes(lock)
-                  );
-                });
-
-                if (activeLock) {
-                  status = 'occupied';
-                  statusLabel = 'Reserva temporal activa';
-                  conflictReason =
-                    'Este horario se encuentra reservado temporalmente por otro alumno (en espera de transferencia).';
-                }
+                statusLabel = 'Reserva temporal activa';
+                conflictReason =
+                  'Este horario se encuentra reservado temporalmente por otro alumno (en espera de transferencia).';
               }
             }
           }
@@ -423,7 +400,6 @@ export interface FilterAvailableRecurringSlotsParams {
   month: number; // 1 a 12
   recurringSlots: TeacherRecurringSlot[];
   exceptions: TeacherScheduleException[];
-  availabilitySlots: TeacherAvailability[];
   activeLocks?: TeacherSlotLock[];
   blockedDates?: string[];
   referenceNow?: { dateStr: string; currentMinutes: number; nowDate?: Date };
@@ -448,7 +424,6 @@ export function filterAvailableRecurringSlotsForMonth(
     month,
     recurringSlots,
     exceptions,
-    availabilitySlots,
     activeLocks,
     blockedDates,
     referenceNow,
@@ -468,7 +443,6 @@ export function filterAvailableRecurringSlotsForMonth(
       month,
       selectedRules: [rule],
       exceptions,
-      availabilitySlots,
       activeLocks,
       blockedDates,
       targetClassesPerWeek: 1,

@@ -29,7 +29,7 @@ import {
 } from '../src/services/monthlyBookingService';
 import type { TeacherRecurringSlot } from '../src/types/recurringSchedule';
 import type { TeacherScheduleException } from '../src/types/scheduleException';
-import type { TeacherAvailability } from '../src/types/availability';
+import type { TeacherSlotLock } from '../src/types/monthlyBooking';
 
 let passed = 0;
 let failed = 0;
@@ -106,7 +106,6 @@ const resP1 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockThursdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -126,7 +125,6 @@ const resP2 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -145,7 +143,6 @@ const resDec = calculateMonthlyOccurrences({
   month: 12,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -154,7 +151,6 @@ const resJan = calculateMonthlyOccurrences({
   month: 1,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -194,7 +190,6 @@ const resP5 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [lateOriginSlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -222,7 +217,6 @@ const resP6 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [inactiveSlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -249,7 +243,6 @@ const resP7 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [vacationException],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -279,7 +272,6 @@ const resP8 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [blockedDateException],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -307,7 +299,6 @@ const resP9 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [blockedSlotException],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -319,31 +310,53 @@ assert(
 );
 
 // -------------------------------------------------------------
-// PRUEBA 10: Ocurrencia ya reservada / ocupada (status 'occupied')
+// PRUEBA 10: Ocurrencia ya reservada / ocupada (status 'occupied' vía activeLocks)
 // -------------------------------------------------------------
-// teacherAvailability con status 'booked' en 2026-06-02 16:00
-const bookedAvailability: TeacherAvailability = {
-  id: 'avail-booked-1',
+// Franja ocupada proveniente de teacherSlotLocks / disponibilidad pública sanitizada en 2026-06-02 16:00
+const occupiedSlotLock: TeacherSlotLock = {
+  id: 'lock-occupied-1',
   teacherId: 'teacher-123',
   date: '2026-06-02',
   startTime: '16:00',
+  endTime: '17:00',
   duration: 60,
-  status: 'booked',
+  bookingType: 'monthly',
+  bookingId: 'booking-active-1',
+  studentId: 'other-student',
+  createdAt: null,
+  expiresAt: null,
+};
+// También verificar solapamiento parcial (16:30-17:30 en 2026-06-09)
+const partialOverlapLock: TeacherSlotLock = {
+  id: 'lock-partial-overlap-1',
+  teacherId: 'teacher-123',
+  date: '2026-06-09',
+  startTime: '16:30',
+  endTime: '17:30',
+  duration: 60,
+  bookingType: 'monthly',
+  bookingId: 'manual-lesson-1',
+  studentId: 'other-student',
+  createdAt: null,
+  expiresAt: null,
 };
 const resP10 = calculateMonthlyOccurrences({
   year: 2026,
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [bookedAvailability],
+  activeLocks: [occupiedSlotLock, partialOverlapLock],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
 const bookedOcc = resP10.occurrences.find((o) => o.date === '2026-06-02');
+const partialOverlapOcc = resP10.occurrences.find((o) => o.date === '2026-06-09');
 assert(
   bookedOcc?.status === 'occupied' &&
-    bookedOcc?.conflictReason?.includes('reservado'),
-  '10. Ocurrencia reservada en teacherAvailability marcada como occupied'
+    bookedOcc?.conflictReason?.includes('reservado') &&
+    partialOverlapOcc?.status === 'occupied' &&
+    resP10.availableCount === 3,
+  '10. Ocurrencias ocupadas por activeLocks (coincidencia exacta y solapamiento parcial) marcadas como occupied'
 );
 
 // -------------------------------------------------------------
@@ -385,7 +398,6 @@ const resP12 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: midJuneReference,
 });
@@ -409,7 +421,6 @@ const resFreq1 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -419,7 +430,6 @@ const resFreq2 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot, mockThursdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 2,
   referenceNow: simulatedReferenceTime,
 });
@@ -429,7 +439,6 @@ const resFreq3 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot, mockThursdaySlot, mockSaturdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 3,
   referenceNow: simulatedReferenceTime,
 });
@@ -455,7 +464,6 @@ const resP14 = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -495,17 +503,16 @@ const resP16A = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
-// Caso B: 1 ocupada -> isFullyAvailable = false
+// Caso B: 1 ocupada vía activeLocks -> isFullyAvailable = false
 const resP16B = calculateMonthlyOccurrences({
   year: 2026,
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [],
-  availabilitySlots: [bookedAvailability],
+  activeLocks: [occupiedSlotLock],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });
@@ -515,7 +522,6 @@ const resP16C = calculateMonthlyOccurrences({
   month: 6,
   selectedRules: [mockTuesdaySlot],
   exceptions: [vacationException],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: simulatedReferenceTime,
 });

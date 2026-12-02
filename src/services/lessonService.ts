@@ -351,23 +351,3 @@ export async function getLessonById(lessonId: string): Promise<Lesson | null> {
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
-
-export interface BookSlotParams {
-  availabilityId: string;
-  teacherId: string;
-  studentId: string;
-  teacherName?: string;
-  slotDate: string;
-  slotStartTime: string;
-  duration: number;
-}
-
-/**
- * @deprecated [LEGACY] La reserva de clases individuales fuera de un abono mensual ha sido descontinuada.
- * MusicKids gestiona las reservas exclusivamente mediante abonos mensuales recurrentes (teacherRecurringSlots).
- */
-export async function bookTeacherSlot(params: BookSlotParams): Promise<{ lessonId: string }> {
-  throw new Error(
-    'INDIVIDUAL_BOOKINGS_DEPRECATED: La reserva de clases individuales fuera de un abono mensual ha sido descontinuada. Las clases se contratan exclusivamente mediante abonos mensuales.'
-  );
-}

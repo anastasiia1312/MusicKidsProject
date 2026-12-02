@@ -179,42 +179,6 @@ service cloud.firestore {
       }
     }
 
-    // Reglas para la colección de disponibilidad de profesores (teacherAvailability)
-    match /teacherAvailability/{availabilityId} {
-      // Cualquier usuario autenticado y activo puede consultar horarios disponibles
-      allow read: if isActiveUser();
-
-      // Solo un profesor activo puede crear franjas asignándose como teacherId
-      allow create: if isActiveUser()
-                    && request.resource.data.teacherId == request.auth.uid
-                    && currentUserData().get('role', '') == 'teacher'
-                    && request.resource.data.status in ['available', 'booked'];
-
-      // Permitir actualización:
-      // 1. El propio profesor dueño activo actualiza su franja (teacherId inmutable)
-      // 2. Un alumno activo reserva un horario disponible: cambia status a 'booked' y registra lessonId, preservando teacherId, date, startTime y duration
-      allow update: if isActiveUser() && (
-        (
-          resource.data.teacherId == request.auth.uid &&
-          request.resource.data.teacherId == request.auth.uid
-        )
-        ||
-        (
-          currentUserData().get('role', '') == 'student' &&
-          resource.data.status == 'available' &&
-          request.resource.data.status == 'booked' &&
-          request.resource.data.teacherId == resource.data.teacherId &&
-          request.resource.data.date == resource.data.date &&
-          request.resource.data.startTime == resource.data.startTime &&
-          request.resource.data.duration == resource.data.duration &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'lessonId', 'updatedAt'])
-        )
-      );
-
-      // Solo el profesor dueño activo puede eliminar su franja
-      allow delete: if isActiveUser() && resource.data.teacherId == request.auth.uid;
-    }
-
     // Reglas para la colección de clases (lessons)
     match /lessons/{lessonId} {
       // Solo el profesor o el alumno asignado y activos pueden leer la clase

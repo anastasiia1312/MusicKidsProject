@@ -17,11 +17,9 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import type { TeacherRecurringSlot } from '../../types/recurringSchedule';
 import type { TeacherScheduleException } from '../../types/scheduleException';
-import type { TeacherAvailability } from '../../types/availability';
 import type { MonthlyPlan } from '../../types/auth';
 import { getTeacherRecurringSlots, timeToMinutes } from '../../services/recurringScheduleService';
 import { getTeacherScheduleExceptions } from '../../services/teacherScheduleExceptionService';
-import { getTeacherAvailability } from '../../services/availabilityService';
 import { fetchUserProfile } from '../../services/authService';
 import {
   getAvailableMonthOptions,
@@ -83,7 +81,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
 
   const [recurringSlots, setRecurringSlots] = useState<TeacherRecurringSlot[]>([]);
   const [exceptions, setExceptions] = useState<TeacherScheduleException[]>([]);
-  const [availabilitySlots, setAvailabilitySlots] = useState<TeacherAvailability[]>([]);
   const [slotLocks, setSlotLocks] = useState<TeacherSlotLock[]>([]);
   const [publicBlockedDates, setPublicBlockedDates] = useState<string[]>([]);
   const [monthlyPlans, setMonthlyPlans] = useState<MonthlyPlan[]>(monthlyPlansProp || []);
@@ -131,13 +128,7 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
         return [] as TeacherScheduleException[];
       });
 
-      // 3. Cargar disponibilidad y franjas puntuales/reservadas
-      const availabilityPromise = getTeacherAvailability(teacherId).catch((err) => {
-        console.warn('Advertencia al consultar teacherAvailability:', err);
-        return [] as TeacherAvailability[];
-      });
-
-      // 4. Cargar disponibilidad pública sanitizada (sin warning de permisos de teacherSlotLocks)
+      // 3. Cargar disponibilidad pública sanitizada (sin warning de permisos de teacherSlotLocks)
       const queryMonth =
         selectedMonthOption.monthKey ||
         `${selectedMonthOption.year}-${String(selectedMonthOption.month).padStart(2, '0')}`;
@@ -170,7 +161,7 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
           return { locks: [] as TeacherSlotLock[], blockedDates: [] as string[] };
         });
 
-      // 5. Si no se recibieron planes mensuales por props, cargarlos del perfil
+      // 4. Si no se recibieron planes mensuales por props, cargarlos del perfil
       const profilePromise =
         !monthlyPlansProp || monthlyPlansProp.length === 0
           ? fetchUserProfile(teacherId).catch((err) => {
@@ -182,13 +173,11 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
       const [
         fetchedRecurring,
         fetchedExceptions,
-        fetchedAvailability,
         fetchedPublicAvailability,
         fetchedProfile,
       ] = await Promise.all([
         recurringPromise,
         exceptionsPromise,
-        availabilityPromise,
         publicAvailabilityPromise,
         profilePromise,
       ]);
@@ -198,7 +187,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
 
       setRecurringSlots(fetchedRecurring);
       setExceptions(fetchedExceptions);
-      setAvailabilitySlots(fetchedAvailability);
       setSlotLocks(fetchedPublicAvailability.locks);
       setPublicBlockedDates(fetchedPublicAvailability.blockedDates);
 
@@ -231,7 +219,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
       month: selectedMonthOption.month,
       recurringSlots,
       exceptions,
-      availabilitySlots,
       activeLocks: slotLocks,
       blockedDates: publicBlockedDates,
     });
@@ -240,7 +227,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
     selectedMonthOption.month,
     recurringSlots,
     exceptions,
-    availabilitySlots,
     slotLocks,
     publicBlockedDates,
   ]);
@@ -329,7 +315,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
       month: selectedMonthOption.month,
       selectedRules,
       exceptions,
-      availabilitySlots,
       activeLocks: slotLocks,
       blockedDates: publicBlockedDates,
       targetClassesPerWeek: targetFrequency,
@@ -338,7 +323,6 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
     selectedMonthOption,
     selectedRules,
     exceptions,
-    availabilitySlots,
     slotLocks,
     publicBlockedDates,
     targetFrequency,

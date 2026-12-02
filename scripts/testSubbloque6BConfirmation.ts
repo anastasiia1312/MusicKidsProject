@@ -12,7 +12,7 @@
  * 7. blocked_date (bloqueo de fecha completa)
  * 8. blocked_slot (bloqueo de franja específica)
  * 9. Excepción vacation histórica aún existente en Firestore
- * 10. Fecha ocupada (teacherAvailability con status 'booked')
+ * 10. Fecha ocupada (clase existente en lessons o cerrojo confirmado en teacherSlotLocks)
  * 11. Fecha pasada respecto a Buenos Aires
  * 12. Dos alumnos reservando el mismo abono (concurrencia y cerrojo determinista)
  * 13. Dos abonos con horarios parcialmente superpuestos
@@ -22,7 +22,7 @@
  * 17. Alumno no autorizado o inactivo
  * 18. Configuración Meet ausente o tolerante
  * 19. Preservación de clases históricas
- * 20. Compatibilidad con reservas puntuales
+ * 20. Interoperabilidad de cerrojos generados por abonos mensuales
  */
 
 import {
@@ -33,7 +33,6 @@ import {
 } from '../src/services/monthlyBookingConfirmationService';
 import type { TeacherRecurringSlot } from '../src/types/recurringSchedule';
 import type { TeacherScheduleException } from '../src/types/scheduleException';
-import type { TeacherAvailability } from '../src/types/availability';
 import type { Lesson } from '../src/types/lesson';
 import type { TeacherSlotLock } from '../src/types/monthlyBooking';
 import type { UserProfile } from '../src/types/auth';
@@ -124,7 +123,6 @@ function createBaseContext(): ValidationContext {
     teacherProfile: { ...mockTeacher },
     recurringSlots: [{ ...slotTuesday }, { ...slotThursday }, { ...slotSaturday }],
     exceptions: [],
-    bookedAvailabilities: [],
     existingLessons: [],
     existingLocks: [],
     permanentMeetConfig: {
@@ -355,32 +353,62 @@ assert(
 );
 
 // -------------------------------------------------------------
-// PRUEBA 10: Fecha ocupada (teacherAvailability con status 'booked')
+// PRUEBA 10: Fecha ocupada (clase existente en lessons o cerrojo confirmado en teacherSlotLocks)
 // -------------------------------------------------------------
-const ctx10 = createBaseContext();
-ctx10.bookedAvailabilities = [
+const ctx10Lesson = createBaseContext();
+ctx10Lesson.existingLessons = [
   {
-    id: 'avail-booked-1',
+    id: 'lesson-booked-1',
+    title: 'Clase manual confirmada',
     teacherId: 'teacher-valid-1',
-    date: '2026-06-23',
-    startTime: '16:00',
+    studentId: 'student-other',
+    date: new Date(2026, 5, 23, 16, 0) as any, // 2026-06-23 16:00
     duration: 60,
-    status: 'booked',
+    status: 'scheduled',
   },
 ];
-const res10 = executeSimulatedMonthlyBookingTransaction(
+const res10Lesson = executeSimulatedMonthlyBookingTransaction(
   {
     teacherId: 'teacher-valid-1',
     month: '2026-06',
     recurringSlotIds: ['slot-tue-1600'],
   },
-  ctx10
+  ctx10Lesson
 );
+
+const ctx10Lock = createBaseContext();
+ctx10Lock.existingLocks = [
+  {
+    id: generateSlotLockKey('teacher-valid-1', '2026-06-23', '16:00'),
+    teacherId: 'teacher-valid-1',
+    date: '2026-06-23',
+    startTime: '16:00',
+    endTime: '17:00',
+    duration: 60,
+    bookingType: 'monthly',
+    bookingId: 'booking-confirmed-existing',
+    studentId: 'student-other',
+    createdAt: new Date(2026, 4, 1, 10, 0),
+    expiresAt: null,
+  },
+];
+const res10Lock = executeSimulatedMonthlyBookingTransaction(
+  {
+    teacherId: 'teacher-valid-1',
+    month: '2026-06',
+    recurringSlotIds: ['slot-tue-1600'],
+  },
+  ctx10Lock
+);
+
 assert(
-  res10.success === false &&
-    res10.errorCode === 'INCOMPLETE_AVAILABILITY' &&
-    res10.error?.includes('2026-06-23'),
-  '10. Ocurrencia con franja reservada en teacherAvailability aborta la confirmación'
+  res10Lesson.success === false &&
+    res10Lesson.errorCode === 'LESSON_TIME_CONFLICT' &&
+    res10Lesson.error?.includes('23 de junio') &&
+    res10Lock.success === false &&
+    res10Lock.errorCode === 'SLOT_LOCKED' &&
+    res10Lock.error?.includes('23 de junio'),
+  '10. Ocurrencia ocupada por clase existente en lessons o cerrojo confirmado en teacherSlotLocks aborta la confirmación'
 );
 
 // -------------------------------------------------------------

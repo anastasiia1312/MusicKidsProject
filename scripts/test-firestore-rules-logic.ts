@@ -1,7 +1,20 @@
 /**
- * Test suite para validar la lógica formal de las reglas de seguridad de Firestore (firestore.rules)
- * Simula el motor de evaluación de Firestore para los 8 escenarios del Subbloque 4.3.
+ * Simulador JavaScript local de la lógica de las reglas de seguridad de Firestore (firestore.rules).
+ *
+ * IMPORTANTE: Este script es un simulador autocontenido en memoria para validación lógica rápida.
+ * NO ejecuta el motor real de evaluación de Firestore Security Rules ni sustituye a Firebase Emulator Suite.
+ *
+ * Actualizado en Etapa 5:
+ * - Se eliminaron las estructuras y métodos obsoletos de `teacherAvailability`.
+ * - Se conservan las pruebas vigentes de usuarios, roles, escalada de privilegios, Google Auth y `lessons`.
+ * - Se agregan pruebas de denegación por defecto (Client SDK) sobre la colección retirada `teacherAvailability`
+ *   para todos los perfiles y operaciones (get, list, create, update, delete).
  */
+
+import * as fs from 'fs';
+import * as path from 'path';
+
+type ClientOperation = 'get' | 'list' | 'create' | 'update' | 'delete';
 
 interface RequestAuth {
   uid: string;
@@ -10,20 +23,28 @@ interface RequestAuth {
 
 interface FirestoreState {
   users: Record<string, any>;
-  teacherAvailability: Record<string, any>;
   lessons: Record<string, any>;
 }
 
-interface RuleContext {
-  auth: RequestAuth | null;
-  state: FirestoreState;
-}
+const ACTIVE_TOP_LEVEL_COLLECTIONS = new Set<string>([
+  'users',
+  'lessons',
+  'teacherRecurringSlots',
+  'teacherScheduleExceptions',
+  'monthlyBookings',
+  'teacherSlotLocks',
+  'teacherDailySchedule',
+  'supportTickets',
+  'tasks',
+]);
 
 class FirestoreRulesSimulator {
   private state: FirestoreState;
+  private rulesSource: string;
 
-  constructor(initialState: FirestoreState) {
+  constructor(initialState: FirestoreState, rulesSource: string) {
     this.state = JSON.parse(JSON.stringify(initialState));
+    this.rulesSource = rulesSource;
   }
 
   // Helpers de firestore.rules
@@ -64,6 +85,32 @@ class FirestoreRulesSimulator {
       }
     }
     return affected;
+  }
+
+  // Verificación estructural de ausencia de match o comodines permisivos sobre una colección retirada
+  public hasAnyMatchingRuleInFile(collectionName: string): boolean {
+    const directMatch = new RegExp(`match\\s+/${collectionName}\\b`);
+    const recursiveWildcard = /match\s+\/\{[^}]*=\*\*\}/;
+    return directMatch.test(this.rulesSource) || recursiveWildcard.test(this.rulesSource);
+  }
+
+  // Evaluación Client SDK para colecciones sin bloque match (denegación implícita de Firestore Rules v2)
+  public canClientAccessCollection(
+    collectionName: string,
+    _operation: ClientOperation,
+    _auth: RequestAuth | null,
+    _docContext?: { ownerTeacherId?: string; incomingData?: Record<string, any> }
+  ): boolean {
+    if (!ACTIVE_TOP_LEVEL_COLLECTIONS.has(collectionName)) {
+      // Si el archivo firestore.rules tampoco contiene un match específico ni wildcard recursivo,
+      // Firestore Rules v2 deniega por defecto todas las operaciones de Client SDK (get/list/create/update/delete).
+      if (!this.hasAnyMatchingRuleInFile(collectionName)) {
+        return false;
+      }
+      // Si existiera algún match inesperado en firestore.rules, fallar de forma visible (no asumir denegación).
+      return true;
+    }
+    throw new Error(`Utilice los métodos específicos de la colección activa "${collectionName}".`);
   }
 
   // Reglas de users/{userId}
@@ -115,30 +162,6 @@ class FirestoreRulesSimulator {
     return false; // allow delete: if false;
   }
 
-  // Reglas de teacherAvailability/{availabilityId}
-  public canReadAvailability(auth: RequestAuth | null): boolean {
-    return this.isActiveUser(auth);
-  }
-
-  public canCreateAvailability(auth: RequestAuth | null, incomingData: any): boolean {
-    if (!this.isActiveUser(auth)) return false;
-    if (incomingData.teacherId !== auth!.uid) return false;
-    const current = this.currentUserData(auth);
-    if ((current.role ?? '') !== 'teacher') return false;
-    return ['available', 'booked'].includes(incomingData.status);
-  }
-
-  public canUpdateAvailability(auth: RequestAuth | null, existingData: any, incomingData: any): boolean {
-    if (!this.isActiveUser(auth)) return false;
-    if (existingData.teacherId !== auth!.uid) return false;
-    if (incomingData.teacherId !== auth!.uid) return false;
-    return true;
-  }
-
-  public canDeleteAvailability(auth: RequestAuth | null, existingData: any): boolean {
-    return this.isActiveUser(auth) && existingData.teacherId === auth!.uid;
-  }
-
   // Reglas de lessons/{lessonId}
   public canReadLesson(auth: RequestAuth | null, lessonData: any): boolean {
     if (!this.isActiveUser(auth)) return false;
@@ -155,28 +178,31 @@ class FirestoreRulesSimulator {
 }
 
 // ======================= EJECUCIÓN DE LAS PRUEBAS =======================
+const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
+const rulesSource = fs.readFileSync(rulesPath, 'utf8');
+
 const mockState: FirestoreState = {
   users: {
     'admin-1': { uid: 'admin-1', name: 'Admin Principal', role: 'admin', status: 'active' },
-    'teacher-1': { uid: 'teacher-1', name: 'Profesor Activo', role: 'teacher', status: 'active' },
+    'teacher-1': { uid: 'teacher-1', name: 'Profesor Propietario', role: 'teacher', status: 'active' },
+    'teacher-2': { uid: 'teacher-2', name: 'Profesor No Propietario', role: 'teacher', status: 'active' },
     'student-1': { uid: 'student-1', name: 'Alumno Activo', role: 'student', status: 'active' },
     'disabled-student': { uid: 'disabled-student', name: 'Alumno Desactivado', role: 'student', status: 'disabled' },
     'legacy-teacher': { uid: 'legacy-teacher', name: 'Profesor Sin Status', role: 'teacher' }, // No status -> activo por compatibilidad
-  },
-  teacherAvailability: {
-    'avail-1': { id: 'avail-1', teacherId: 'teacher-1', date: '2026-10-20', startTime: '10:00', duration: 45, status: 'available' },
   },
   lessons: {
     'lesson-1': { id: 'lesson-1', teacherId: 'teacher-1', studentId: 'student-1', status: 'scheduled' },
   },
 };
 
-const simulator = new FirestoreRulesSimulator(mockState);
+const simulator = new FirestoreRulesSimulator(mockState, rulesSource);
 const results: { name: string; passed: boolean; details: string }[] = [];
 
 function assertTest(name: string, condition: boolean, details: string) {
   results.push({ name, passed: condition, details });
 }
+
+// --- PRUEBAS VIGENTES CONSERVADAS (users y lessons) ---
 
 // 1. Administrador activo desactiva a un alumno
 const canAdminDeactivateStudent = simulator.canUpdateUser(
@@ -221,7 +247,11 @@ const canStudentEscalateToAdminOnCreate = simulator.canCreateUser(
   'attacker-uid',
   { uid: 'attacker-uid', name: 'Atacante', email: 'a@a.com', role: 'admin', status: 'active' }
 );
-assertTest('5. Alumno intenta asignarse el rol admin', canStudentEscalateToAdminOnUpdate === false && canStudentEscalateToAdminOnCreate === false, 'Escalada de rol prohibida en create y update');
+assertTest(
+  '5. Alumno intenta asignarse el rol admin',
+  canStudentEscalateToAdminOnUpdate === false && canStudentEscalateToAdminOnCreate === false,
+  'Escalada de rol prohibida en create y update'
+);
 
 // 6. Usuario desactivado intenta consultar clases
 const canDisabledUserReadLesson = simulator.canReadLesson(
@@ -238,29 +268,58 @@ const canNewUserCreateProfile = simulator.canCreateUser(
 );
 assertTest('7. Usuario nuevo crea su perfil después de autenticarse con Google', canNewUserCreateProfile === true, 'Registro seguro de nuevo alumno permitido con role válido');
 
-// 8. Profesor activo consulta y modifica su disponibilidad
-const canTeacherReadAvailability = simulator.canReadAvailability({ uid: 'teacher-1' });
-const canTeacherUpdateAvailability = simulator.canUpdateAvailability(
-  { uid: 'teacher-1' },
-  mockState.teacherAvailability['avail-1'],
-  { ...mockState.teacherAvailability['avail-1'], startTime: '11:00' }
+// 8. Compatibilidad hacia atrás: usuario existente sin campo status se considera activo
+const canLegacyTeacherReadOtherUser = simulator.canReadUser({ uid: 'legacy-teacher' }, 'student-1');
+assertTest(
+  '8. Usuario existente sin status se considera activo',
+  canLegacyTeacherReadOtherUser === true,
+  'Compatibilidad hacia atrás con status default active preservada en colección vigente users'
 );
-assertTest('8. Profesor activo consulta y modifica su disponibilidad', canTeacherReadAvailability === true && canTeacherUpdateAvailability === true, 'Profesor activo puede consultar y actualizar su franja horaria');
 
-// Extra: Usuario con legacy sin status se considera activo
-const canLegacyTeacherRead = simulator.canReadAvailability({ uid: 'legacy-teacher' });
-assertTest('Extra: Usuario existente sin status se considera activo', canLegacyTeacherRead === true, 'Compatibilidad hacia atrás con status default active');
+// --- PRUEBAS NUEVAS (ETAPA 5): DENEGACIÓN TOTAL DE teacherAvailability EN CLIENT SDK ---
+
+const hasObsoleteRuleOrWildcard = simulator.hasAnyMatchingRuleInFile('teacherAvailability');
+assertTest(
+  '9. firestore.rules no contiene match /teacherAvailability ni comodín recursivo',
+  hasObsoleteRuleOrWildcard === false,
+  'Sin reglas específicas ni recursive wildcards que otorguen acceso a teacherAvailability'
+);
+
+const ALL_OPERATIONS: ClientOperation[] = ['get', 'list', 'create', 'update', 'delete'];
+
+const denialActors: { label: string; auth: RequestAuth | null }[] = [
+  { label: '10. Denegación teacherAvailability — Usuario no autenticado', auth: null },
+  { label: '11. Denegación teacherAvailability — Alumno activo', auth: { uid: 'student-1' } },
+  { label: '12. Denegación teacherAvailability — Profesor propietario', auth: { uid: 'teacher-1' } },
+  { label: '13. Denegación teacherAvailability — Profesor no propietario', auth: { uid: 'teacher-2' } },
+  { label: '14. Denegación teacherAvailability — Administrador (Client SDK)', auth: { uid: 'admin-1' } },
+  { label: '15. Denegación teacherAvailability — Usuario desactivado', auth: { uid: 'disabled-student' } },
+];
+
+for (const actor of denialActors) {
+  const opResults = ALL_OPERATIONS.map((op) => ({
+    op,
+    allowed: simulator.canClientAccessCollection('teacherAvailability', op, actor.auth, {
+      ownerTeacherId: 'teacher-1',
+      incomingData: { teacherId: 'teacher-1', date: '2026-10-20', startTime: '10:00', duration: 45, status: 'available' },
+    }),
+  }));
+  const allDenied = opResults.every((r) => r.allowed === false);
+  const summary = opResults.map((r) => `${r.op}:${r.allowed ? 'ALLOW' : 'DENY'}`).join(', ');
+  assertTest(actor.label, allDenied, `Operaciones Client SDK -> ${summary}`);
+}
 
 // Imprimir reporte de resultados
-console.log('\n================ RESULTADOS DE VALIDACIÓN DE REGLAS ================');
+console.log('\n================ RESULTADOS DE SIMULACIÓN LOCAL DE REGLAS ================');
+console.log('(Nota: simulador JavaScript local; no sustituye al motor real de Firebase Emulator Suite)\n');
 let allPassed = true;
 for (const r of results) {
   const symbol = r.passed ? '✓ PASÓ' : '✗ FALLÓ';
   console.log(`${symbol} | ${r.name} -> ${r.details}`);
   if (!r.passed) allPassed = false;
 }
-console.log('====================================================================');
-console.log(`Estado global: ${allPassed ? 'TODAS LAS PRUEBAS SUPERADAS EXITOSAMENTE' : 'HAY PRUEBAS FALLIDAS'}\n`);
+console.log('==========================================================================');
+console.log(`Estado global: ${allPassed ? `${results.length}/${results.length} PRUEBAS SUPERADAS EXITOSAMENTE` : 'HAY PRUEBAS FALLIDAS'}\n`);
 
 if (!allPassed) {
   process.exit(1);

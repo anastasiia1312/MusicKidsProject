@@ -111,6 +111,12 @@ import { generateSlotLockKey } from '../services/monthlyBookingConfirmationServi
  * ```
  */
 
+/**
+ * Metadato descriptivo (no ejecutable).
+ * La implementación real de backend en Cloud Functions v2 se encuentra en
+ * `functions/src/index.ts` y `functions/src/monthlyBookingService.ts`
+ * (`createMonthlyBooking`, `confirmMonthlyBookingPayment`, `provisionMonthlyBookingMeet`).
+ */
 export const CLOUD_FUNCTION_ARCHITECTURE_DOC = {
   functionName: 'confirmMonthlyBooking',
   runtime: 'Node.js 20 / 22',
@@ -125,6 +131,6 @@ export const CLOUD_FUNCTION_ARCHITECTURE_DOC = {
     'monthlyBookings/{bookingId}',
     'lessons/{lessonId} (N documentos)',
     'teacherSlotLocks/{lockKey} (N documentos de concurrencia)',
-    'teacherAvailability/{availabilityId} (actualización de franjas puntuales coincidentes)',
+    'teacherDailySchedule/{teacherId}_{YYYY-MM-DD} (coordinador diario de intervalos y concurrencia)',
   ],
 };

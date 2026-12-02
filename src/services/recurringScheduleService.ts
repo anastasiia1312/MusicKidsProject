@@ -18,6 +18,7 @@ import type {
   UpdateRecurringSlotPayload,
   RecurringSlotDuration,
 } from '../types/recurringSchedule';
+import { LESSON_DURATION_MINUTES } from '../types/lesson';
 
 const COLLECTION_NAME = 'teacherRecurringSlots';
 
@@ -225,6 +226,13 @@ export async function createRecurringSlot(
     originDate,
   });
 
+  // 1b. Duración fija obligatoria para nuevos horarios recurrentes (45 minutos)
+  if (duration !== LESSON_DURATION_MINUTES) {
+    throw new Error(
+      `La duración de los nuevos horarios recurrentes debe ser exclusivamente de ${LESSON_DURATION_MINUTES} minutos.`
+    );
+  }
+
   // 2. Validación de solapamientos y duplicados contra Firestore
   const overlapCheck = await checkRecurringSlotOverlap(teacherId, dayOfWeek, startTime, duration);
   if (overlapCheck.isDuplicate) {
@@ -334,6 +342,13 @@ export async function updateRecurringSlot(
     const currentData = docSnap.data() as TeacherRecurringSlot;
     if (currentData.teacherId !== currentUserId) {
       throw new Error('No tienes permisos para modificar este horario.');
+    }
+
+    // Si se solicita modificar explícitamente la duración, restringir a la duración fija vigente (45 minutos)
+    if (payload.duration !== undefined && payload.duration !== LESSON_DURATION_MINUTES) {
+      throw new Error(
+        `La duración al modificar un horario recurrente debe ser exclusivamente de ${LESSON_DURATION_MINUTES} minutos.`
+      );
     }
 
     const newDayOfWeek = payload.dayOfWeek !== undefined ? payload.dayOfWeek : currentData.dayOfWeek;

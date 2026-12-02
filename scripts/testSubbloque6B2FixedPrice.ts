@@ -96,7 +96,6 @@ const previewJune2026 = calculateMonthlyOccurrences({
   month: 6, // Junio 2026 tiene 4 jueves
   selectedRules: [mockRuleThursdays],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: { dateStr: '2026-01-01', currentMinutes: 0 },
 });
@@ -106,7 +105,6 @@ const previewJuly2026 = calculateMonthlyOccurrences({
   month: 7, // Julio 2026 tiene 5 jueves
   selectedRules: [mockRuleThursdays],
   exceptions: [],
-  availabilitySlots: [],
   targetClassesPerWeek: 1,
   referenceNow: { dateStr: '2026-01-01', currentMinutes: 0 },
 });

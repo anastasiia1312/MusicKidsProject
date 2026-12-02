@@ -36,7 +36,6 @@ import {
 import { combineDateAndTimeToTimestamp } from '../utils/dateUtils';
 import type { TeacherRecurringSlot } from '../types/recurringSchedule';
 import type { TeacherScheduleException } from '../types/scheduleException';
-import type { TeacherAvailability } from '../types/availability';
 import type { Lesson } from '../types/lesson';
 import type {
   MonthlyBooking,
@@ -52,7 +51,6 @@ import type { UserProfile } from '../types/auth';
 import { fetchUserProfile } from './authService';
 import { getTeacherRecurringSlots } from './recurringScheduleService';
 import { getTeacherScheduleExceptions } from './teacherScheduleExceptionService';
-import { getTeacherAvailability } from './availabilityService';
 import { getTeacherLessons, getStudentLessons } from './lessonService';
 
 /**
@@ -76,7 +74,6 @@ export interface ValidationContext {
   teacherProfile: UserProfile;
   recurringSlots: TeacherRecurringSlot[];
   exceptions: TeacherScheduleException[];
-  bookedAvailabilities: TeacherAvailability[];
   existingLessons: Lesson[];
   existingLocks: TeacherSlotLock[];
   permanentMeetConfig?: {
@@ -123,7 +120,6 @@ export function validateMonthlyBookingOnServer(
     teacherProfile,
     recurringSlots,
     exceptions,
-    bookedAvailabilities,
     existingLessons,
     existingLocks,
     referenceNow,
@@ -243,7 +239,6 @@ export function validateMonthlyBookingOnServer(
     month: monthNum,
     selectedRules,
     exceptions,
-    availabilitySlots: bookedAvailabilities,
     targetClassesPerWeek: selectedRules.length,
     referenceNow,
   });

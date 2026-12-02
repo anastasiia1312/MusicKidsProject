@@ -113,7 +113,6 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
 
   if (!slot) return null;
 
-  const isRecurring = slot.sourceType === 'recurring';
   const isBooked = slot.status === 'booked';
   const isBlocked = slot.status === 'blocked';
   const isAvailable = slot.status === 'available';
@@ -220,7 +219,7 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
               )}
 
               <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-800 border border-slate-300/80">
-                {isRecurring ? 'Semanal' : 'Puntual'}
+                Semanal
               </span>
             </div>
           </div>
@@ -251,36 +250,18 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
 
         {/* Sección 2: Tipo de Disponibilidad */}
         <div className="p-3.5 rounded-2xl bg-white border border-slate-200 flex items-start gap-3 text-xs leading-relaxed">
-          {isRecurring ? (
-            <>
-              <div className="w-8 h-8 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
-                <Repeat className="w-4 h-4 text-sky-600" />
-              </div>
-              <div className="space-y-0.5">
-                <span className="font-bold text-slate-900 block">
-                  Disponibilidad semanal recurrente
-                </span>
-                <p className="text-slate-600">
-                  Este horario se repite todas las semanas de forma indefinida a partir de su fecha de inicio
-                  {slot.recurringSlot?.originDate && ` (${slot.recurringSlot.originDate})`}.
-                </p>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="w-8 h-8 rounded-xl bg-[#E8F3F8] text-[#00537A] flex items-center justify-center shrink-0">
-                <Calendar className="w-4 h-4 text-[#00537A]" />
-              </div>
-              <div className="space-y-0.5">
-                <span className="font-bold text-slate-900 block">
-                  Disponibilidad puntual (Solo esta fecha)
-                </span>
-                <p className="text-slate-600">
-                  Horario extraordinario configurado únicamente para el {slot.date}. No se proyecta a semanas futuras.
-                </p>
-              </div>
-            </>
-          )}
+          <div className="w-8 h-8 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+            <Repeat className="w-4 h-4 text-sky-600" />
+          </div>
+          <div className="space-y-0.5">
+            <span className="font-bold text-slate-900 block">
+              Disponibilidad semanal recurrente
+            </span>
+            <p className="text-slate-600">
+              Este horario se repite todas las semanas de forma indefinida a partir de su fecha de inicio
+              {slot.recurringSlot?.originDate && ` (${slot.recurringSlot.originDate})`}.
+            </p>
+          </div>
         </div>
 
         {/* Sección 3: Datos de la Clase Reservada (si corresponde) */}
@@ -406,7 +387,7 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
         {/* Sección 5: Botones de Acción dentro del Modal */}
         <div className="pt-3 border-t border-slate-100 space-y-2">
           {/* Caso A: Horario recurrente disponible */}
-          {isAvailable && isRecurring && (
+          {isAvailable && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
@@ -448,37 +429,6 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
               >
                 <Trash2 className="w-3.5 h-3.5 text-rose-600" />
                 <span>Eliminar regla</span>
-              </button>
-            </div>
-          )}
-
-          {/* Caso B: Horario puntual disponible */}
-          {isAvailable && !isRecurring && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                id="btn-modal-edit-legacy-slot"
-                onClick={() => {
-                  onClose();
-                  onEdit(slot);
-                }}
-                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <Edit2 className="w-3.5 h-3.5 text-slate-600" />
-                <span>Editar horario</span>
-              </button>
-
-              <button
-                type="button"
-                id="btn-modal-delete-legacy-slot"
-                onClick={() => {
-                  onClose();
-                  onDelete(slot);
-                }}
-                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                <span>Eliminar horario</span>
               </button>
             </div>
           )}

@@ -21,12 +21,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
-  getTeacherAvailability,
-  updateTeacherAvailability,
-  deleteTeacherAvailability,
-  checkAvailabilityOverlap,
-} from '../../services/availabilityService';
-import {
   createRecurringSlot,
   getTeacherRecurringSlots,
   updateRecurringSlot,
@@ -42,14 +36,9 @@ import {
   isDateCoveredByVacation,
   isDateBlocked,
   isSlotBlocked,
-  checkPunctualSlotExceptionConflict,
 } from '../../services/teacherScheduleExceptionService';
 import { getTeacherLessons } from '../../services/lessonService';
-import { canJoinLessonMeet, isValidMeetUrl } from '../../utils/meetValidation';
-import type {
-  AvailabilityDuration,
-  TeacherAvailability as TeacherAvailabilityType,
-} from '../../types/availability';
+import { canJoinLessonMeet } from '../../utils/meetValidation';
 import type {
   TeacherRecurringSlot,
   RecurringSlotDuration,
@@ -96,12 +85,11 @@ const DAY_NAMES_BY_INDEX = [
  */
 export interface DisplayCalendarSlot {
   id: string;
-  sourceType: 'recurring' | 'legacy';
+  sourceType: 'recurring';
   recurringSlot?: TeacherRecurringSlot;
-  legacySlot?: TeacherAvailabilityType;
   date: string; // YYYY-MM-DD
   startTime: string; // HH:mm
-  duration: AvailabilityDuration;
+  duration: RecurringSlotDuration;
   status: 'available' | 'booked' | 'blocked';
   meetUrl?: string;
   bookedLesson?: Lesson;
@@ -158,7 +146,6 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
 
   // Estados del calendario semanal
   const [currentMonday, setCurrentMonday] = useState<Date>(() => getMondayOfWeek(new Date()));
-  const [availabilitySlots, setAvailabilitySlots] = useState<TeacherAvailabilityType[]>([]);
   const [recurringSlots, setRecurringSlots] = useState<TeacherRecurringSlot[]>([]);
   const [teacherLessons, setTeacherLessons] = useState<Lesson[]>([]);
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(true);
@@ -205,7 +192,6 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
   // Estados del formulario de creación (Horarios semanales recurrentes)
   const [date, setDate] = useState<string>('');
   const [startTime, setStartTime] = useState<string>('');
-  const [duration, setDuration] = useState<AvailabilityDuration>(LESSON_DURATION_MINUTES as AvailabilityDuration);
 
   // Estados de control de envío y mensajes
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -214,9 +200,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
 
   // Estados para Edición
   const [editingSlot, setEditingSlot] = useState<DisplayCalendarSlot | null>(null);
-  const [editDate, setEditDate] = useState<string>('');
   const [editStartTime, setEditStartTime] = useState<string>('');
-  const [editDuration, setEditDuration] = useState<AvailabilityDuration>(LESSON_DURATION_MINUTES as AvailabilityDuration);
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
   const [editErrorMessage, setEditErrorMessage] = useState<string | null>(null);
 
@@ -230,7 +214,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
     return formatDateToLocalISO(new Date());
   };
 
-  // Carga integral de datos: disponibilidad puntual, reglas recurrentes, clases y excepciones
+  // Carga integral de datos: reglas recurrentes, clases y excepciones
   const loadAvailability = useCallback(async () => {
     if (!user?.uid) return;
 
@@ -238,13 +222,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
       setIsLoadingSlots(true);
       setCalendarError(null);
 
-      // 1. Cargar horarios puntuales existentes
-      const legacySlotsPromise = getTeacherAvailability(user.uid).catch((err) => {
-        console.warn('Advertencia al consultar teacherAvailability:', err);
-        return [] as TeacherAvailabilityType[];
-      });
-
-      // 2. Cargar clases reservadas del profesor para validar solapamientos
+      // 1. Cargar clases reservadas del profesor para validar solapamientos
       const lessonsPromise = getTeacherLessons(user.uid).catch((err) => {
         console.warn('Advertencia al consultar lessons del profesor:', err);
         return [] as Lesson[];
@@ -292,9 +270,8 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
         }
       }
 
-      const [legacySlots, lessons] = await Promise.all([legacySlotsPromise, lessonsPromise]);
+      const lessons = await lessonsPromise;
 
-      setAvailabilitySlots(legacySlots);
       setTeacherLessons(lessons);
       setRecurringSlots(recurringRulesFetched);
       setRecurringRulesPending(rulesPendingFlag);
@@ -393,7 +370,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
     }
 
     // 3. Duración obligatoria fija (45 minutos)
-    const slotDuration = LESSON_DURATION_MINUTES as AvailabilityDuration;
+    const slotDuration = LESSON_DURATION_MINUTES;
 
     // Parseo de fecha y hora para comprobaciones temporales
     const dateParts = trimmedDate.split('-');
@@ -480,7 +457,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
         teacherId: user.uid,
         dayOfWeek,
         startTime: trimmedTime,
-        duration: slotDuration as RecurringSlotDuration,
+        duration: slotDuration,
         originDate: trimmedDate,
         isActive: true,
       });
@@ -492,7 +469,6 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
       // Limpiar formulario y navegar a la semana del horario creado
       setDate('');
       setStartTime('');
-      setDuration(LESSON_DURATION_MINUTES as AvailabilityDuration);
 
       const slotMonday = getMondayOfWeek(selectedDay);
       setCurrentMonday(slotMonday);
@@ -519,9 +495,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
   // Manejadores para Edición
   const handleOpenEdit = (slot: DisplayCalendarSlot) => {
     setEditingSlot(slot);
-    setEditDate(slot.date);
     setEditStartTime(slot.startTime);
-    setEditDuration(LESSON_DURATION_MINUTES as AvailabilityDuration);
     setEditErrorMessage(null);
   };
 
@@ -546,67 +520,20 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
       return;
     }
 
-    const finalEditDuration = LESSON_DURATION_MINUTES as AvailabilityDuration;
+    const finalEditDuration = LESSON_DURATION_MINUTES;
 
     setIsSavingEdit(true);
     setEditErrorMessage(null);
 
     try {
-      if (editingSlot.sourceType === 'recurring' && editingSlot.recurringSlot?.id) {
+      if (editingSlot.recurringSlot?.id) {
         // Edición de regla semanal recurrente completa
         await updateRecurringSlot(editingSlot.recurringSlot.id, {
           startTime: trimmedTime,
-          duration: finalEditDuration as RecurringSlotDuration,
+          duration: finalEditDuration,
         });
 
         setSuccessMessage('Regla recurrente semanal actualizada correctamente.');
-      } else if (editingSlot.sourceType === 'legacy' && editingSlot.legacySlot?.id) {
-        // Edición de horario puntual existente
-        const trimmedDate = editDate.trim();
-        if (!trimmedDate) {
-          setEditErrorMessage('La fecha es obligatoria.');
-          setIsSavingEdit(false);
-          return;
-        }
-
-        // Validación contra excepciones y vacaciones del profesor (Subbloque 5)
-        const exceptionConflict = checkPunctualSlotExceptionConflict({
-          date: trimmedDate,
-          startTime: trimmedTime,
-          duration: finalEditDuration,
-          exceptions,
-          recurringSlots,
-        });
-
-        if (exceptionConflict.hasConflict) {
-          setEditErrorMessage(
-            exceptionConflict.errorMessage || 'No se puede actualizar el horario debido a una excepción en el calendario.'
-          );
-          setIsSavingEdit(false);
-          return;
-        }
-
-        const hasOverlap = await checkAvailabilityOverlap(
-          user.uid,
-          trimmedDate,
-          trimmedTime,
-          finalEditDuration,
-          editingSlot.legacySlot.id
-        );
-
-        if (hasOverlap) {
-          setEditErrorMessage('Este horario se superpone con otro horario disponible.');
-          setIsSavingEdit(false);
-          return;
-        }
-
-        await updateTeacherAvailability(editingSlot.legacySlot.id, {
-          date: trimmedDate,
-          startTime: trimmedTime,
-          duration: finalEditDuration,
-        });
-
-        setSuccessMessage('Horario puntual actualizado correctamente.');
       }
 
       setEditingSlot(null);
@@ -639,14 +566,10 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
     setDeleteErrorMessage(null);
 
     try {
-      if (slotToDelete.sourceType === 'recurring' && slotToDelete.recurringSlot?.id) {
+      if (slotToDelete.recurringSlot?.id) {
         // Eliminación segura de la regla semanal completa (Subbloque 2)
         await deleteRecurringSlot(slotToDelete.recurringSlot.id);
         setSuccessMessage('Regla semanal recurrente eliminada correctamente para todas las semanas.');
-      } else if (slotToDelete.sourceType === 'legacy' && slotToDelete.legacySlot?.id) {
-        // Eliminación del horario puntual
-        await deleteTeacherAvailability(slotToDelete.legacySlot.id);
-        setSuccessMessage('Horario puntual eliminado correctamente.');
       }
 
       setSlotToDelete(null);
@@ -830,66 +753,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
 
     const daySlots: DisplayCalendarSlot[] = [];
 
-    // 1. Agregar horarios puntuales de 'teacherAvailability' para este día específico
-    const legacyForDay = availabilitySlots.filter((s) => s.date === dateStr);
-    legacyForDay.forEach((leg) => {
-      // Las clases reservadas se muestran SIEMPRE, incluso si el día está bloqueado o en vacaciones
-      if (leg.status === 'booked') {
-        const matchingLegacyLesson = teacherLessons.find((lesson) => {
-          if (lesson.status === 'cancelled' || lesson.status === 'expired') return false;
-          if ((lesson as any).paymentStatus === 'expired') return false;
-          if ((lesson as any).paymentStatus === 'pending_confirmation' && (lesson as any).monthlyBookingId) {
-            const exp = (lesson as any).expiresAt;
-            const expTime = exp?.toDate ? exp.toDate().getTime() : exp ? new Date(exp).getTime() : 0;
-            if (expTime > 0 && expTime <= Date.now()) return false;
-          }
-          if (leg.lessonId && lesson.id === leg.lessonId) return true;
-          if (!lesson.date) return false;
-          const lDate = lesson.date?.toDate ? lesson.date.toDate() : new Date(lesson.date as any);
-          if (isNaN(lDate.getTime())) return false;
-          const lDateStr = formatDateToLocalISO(lDate);
-          if (lDateStr !== dateStr) return false;
-          const lHours = String(lDate.getHours()).padStart(2, '0');
-          const lMins = String(lDate.getMinutes()).padStart(2, '0');
-          return `${lHours}:${lMins}` === leg.startTime;
-        });
-
-        const authorizedMeetUrl =
-          matchingLegacyLesson && canJoinLessonMeet(matchingLegacyLesson)
-            ? matchingLegacyLesson.meetUrl?.trim()
-            : !matchingLegacyLesson && isValidMeetUrl(leg.meetUrl)
-            ? leg.meetUrl?.trim()
-            : undefined;
-
-        daySlots.push({
-          id: leg.id || `legacy-${leg.date}-${leg.startTime}`,
-          sourceType: 'legacy',
-          legacySlot: leg,
-          date: leg.date,
-          startTime: leg.startTime,
-          duration: leg.duration,
-          status: 'booked',
-          meetUrl: authorizedMeetUrl,
-          bookedLesson: matchingLegacyLesson,
-          bookedLessonTitle: matchingLegacyLesson?.title,
-          bookedStudentName: matchingLegacyLesson?.studentName,
-          bookedStudentEmail: matchingLegacyLesson?.studentEmail,
-        });
-      } else if (!isDayFullyBlocked) {
-        // Horario puntual disponible: los horarios libres nunca generan ni muestran salas Meet
-        daySlots.push({
-          id: leg.id || `legacy-${leg.date}-${leg.startTime}`,
-          sourceType: 'legacy',
-          legacySlot: leg,
-          date: leg.date,
-          startTime: leg.startTime,
-          duration: leg.duration,
-          status: 'available',
-        });
-      }
-    });
-
-    // 2. Proyectar horarios recurrentes de 'teacherRecurringSlots'
+    // Proyectar horarios recurrentes de 'teacherRecurringSlots'
     recurringSlots.forEach((rec) => {
       // Regla inactiva: no proyectar
       if (!rec.isActive) return;
@@ -899,14 +763,6 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
 
       // NUNCA proyectar en fechas anteriores a la fecha de origen (originDate)
       if (dateStr < rec.originDate) return;
-
-      // Si ya existe un horario puntual en esta fecha y hora, no duplicar la tarjeta
-      const alreadyHasLegacyAtSameTime = daySlots.some(
-        (s) => s.sourceType === 'legacy' && s.startTime === rec.startTime
-      );
-      if (alreadyHasLegacyAtSameTime) {
-        return;
-      }
 
       // Comprobar si coincide con una clase reservada en esta fecha específica
       const overlappingLesson = teacherLessons.find((lesson) => {
@@ -1527,14 +1383,10 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
                 </div>
                 <div>
                   <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                    {editingSlot.sourceType === 'recurring'
-                      ? 'Editar regla semanal recurrente'
-                      : 'Editar horario puntual'}
+                    Editar regla semanal recurrente
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {editingSlot.sourceType === 'recurring'
-                      ? 'Modificá la hora y duración para toda la serie semanal.'
-                      : 'Modificá la fecha, hora o duración.'}
+                    Modificá la hora y duración para toda la serie semanal.
                   </p>
                 </div>
               </div>
@@ -1549,12 +1401,10 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
               </button>
             </div>
 
-            {editingSlot.sourceType === 'recurring' && (
-              <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 text-xs leading-relaxed">
-                💡 <strong>Nota del Subbloque 2:</strong> Este cambio modificará la regla para todas las semanas futuras.
-                La edición de excepciones para fechas individuales puntuales estará disponible en el Subbloque 3.
-              </div>
-            )}
+            <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 text-xs leading-relaxed">
+              💡 <strong>Nota del Subbloque 2:</strong> Este cambio modificará la regla para todas las semanas futuras.
+              La edición de excepciones para fechas individuales puntuales estará disponible en el Subbloque 3.
+            </div>
 
             {editErrorMessage && (
               <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-medium flex items-start gap-2">
@@ -1564,38 +1414,14 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
             )}
 
             <form onSubmit={handleSaveEdit} className="space-y-4">
-              {/* Fecha (Solo editable en horarios puntuales) */}
-              {editingSlot.sourceType === 'legacy' ? (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="edit-availability-date-input"
-                    className="block text-xs sm:text-sm font-bold text-slate-800"
-                  >
-                    Fecha
-                  </label>
-                  <input
-                    type="date"
-                    id="edit-availability-date-input"
-                    min={minDateString}
-                    value={editDate}
-                    onChange={(e) => {
-                      setEditDate(e.target.value);
-                      if (editErrorMessage) setEditErrorMessage(null);
-                    }}
-                    disabled={isSavingEdit}
-                    className="block w-full rounded-2xl border border-slate-200 bg-slate-50/50 px-4 py-2.5 text-sm font-medium text-slate-900 focus:bg-white focus:border-[#00537A] focus:ring-2 focus:ring-[#00537A]/20 focus:outline-none transition-all cursor-pointer"
-                  />
-                </div>
-              ) : (
-                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center justify-between">
-                  <span className="font-semibold text-slate-500">Día de la semana:</span>
-                  <span className="font-extrabold text-slate-900">
-                    {editingSlot.recurringSlot
-                      ? DAY_NAMES_BY_INDEX[editingSlot.recurringSlot.dayOfWeek]
-                      : ''}
-                  </span>
-                </div>
-              )}
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center justify-between">
+                <span className="font-semibold text-slate-500">Día de la semana:</span>
+                <span className="font-extrabold text-slate-900">
+                  {editingSlot.recurringSlot
+                    ? DAY_NAMES_BY_INDEX[editingSlot.recurringSlot.dayOfWeek]
+                    : ''}
+                </span>
+              </div>
 
               {/* Hora */}
               <div className="space-y-1.5">
@@ -1667,19 +1493,15 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
 
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-slate-900">
-                {slotToDelete.sourceType === 'recurring'
-                  ? '¿Cómo deseas gestionar este horario?'
-                  : '¿Eliminar horario disponible puntual?'}
+                ¿Cómo deseas gestionar este horario?
               </h3>
               <p className="text-xs sm:text-sm text-slate-500">
-                {slotToDelete.sourceType === 'recurring'
-                  ? 'Podés pausar este horario únicamente para esta fecha puntual, o bien eliminar la regla para todas las semanas.'
-                  : 'Esta acción eliminará el horario disponible puntual. No se puede deshacer.'}
+                Podés pausar este horario únicamente para esta fecha puntual, o bien eliminar la regla para todas las semanas.
               </p>
             </div>
 
             <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/70 text-xs sm:text-sm text-slate-700 flex items-center justify-center gap-3 font-semibold">
-              {slotToDelete.sourceType === 'recurring' && slotToDelete.recurringSlot ? (
+              {slotToDelete.recurringSlot ? (
                 <>
                   <span>Todos los {DAY_NAMES_BY_INDEX[slotToDelete.recurringSlot.dayOfWeek]}</span>
                   <span>•</span>
@@ -1701,77 +1523,47 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
             )}
 
             {/* Opciones para Horarios Recurrentes: Bloqueo puntual vs Eliminación total */}
-            {slotToDelete.sourceType === 'recurring' ? (
-              <div className="space-y-2 pt-2">
-                <button
-                  type="button"
-                  id="btn-block-only-this-date-from-modal"
-                  onClick={() => {
-                    const target = slotToDelete;
-                    handleCloseDelete();
-                    handleOpenBlockSlot(target);
-                  }}
-                  className="w-full px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/80 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <CalendarOff className="w-4 h-4 text-amber-700" />
-                  <span>Bloquear solo el {slotToDelete.date}</span>
-                </button>
+            <div className="space-y-2 pt-2">
+              <button
+                type="button"
+                id="btn-block-only-this-date-from-modal"
+                onClick={() => {
+                  const target = slotToDelete;
+                  handleCloseDelete();
+                  handleOpenBlockSlot(target);
+                }}
+                className="w-full px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/80 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <CalendarOff className="w-4 h-4 text-amber-700" />
+                <span>Bloquear solo el {slotToDelete.date}</span>
+              </button>
 
-                <button
-                  type="button"
-                  id="btn-confirm-delete-recurring-all"
-                  onClick={handleConfirmDelete}
-                  disabled={isDeletingSlot}
-                  className="w-full px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
-                >
-                  {isDeletingSlot ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Eliminando...</span>
-                    </>
-                  ) : (
-                    <span>Eliminar para todas las semanas</span>
-                  )}
-                </button>
+              <button
+                type="button"
+                id="btn-confirm-delete-recurring-all"
+                onClick={handleConfirmDelete}
+                disabled={isDeletingSlot}
+                className="w-full px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                {isDeletingSlot ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Eliminando...</span>
+                  </>
+                ) : (
+                  <span>Eliminar para todas las semanas</span>
+                )}
+              </button>
 
-                <button
-                  type="button"
-                  onClick={handleCloseDelete}
-                  disabled={isDeletingSlot}
-                  className="w-full px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  id="btn-cancel-delete"
-                  onClick={handleCloseDelete}
-                  disabled={isDeletingSlot}
-                  className="flex-1 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold border border-slate-200 text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  id="btn-confirm-delete"
-                  onClick={handleConfirmDelete}
-                  disabled={isDeletingSlot}
-                  className="flex-1 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
-                >
-                  {isDeletingSlot ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Eliminando...</span>
-                    </>
-                  ) : (
-                    <span>Eliminar</span>
-                  )}
-                </button>
-              </div>
-            )}
+              <button
+                type="button"
+                onClick={handleCloseDelete}
+                disabled={isDeletingSlot}
+                className="w-full px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
           </div>
         </div>
       )}
