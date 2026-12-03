@@ -23,6 +23,8 @@ import type {
   ProvisionMonthlyBookingMeetResponse,
   GetPendingBookingBankDetailsPayload,
   GetPendingBookingBankDetailsResponse,
+  RescheduleLessonPayload,
+  RescheduleLessonResponse,
 } from './types';
 import {
   createMonthlyBookingTransaction,
@@ -33,6 +35,7 @@ import {
   getPendingBookingBankDetailsService,
 } from './monthlyBookingService';
 import { createManualLessonTransaction } from './manualLessonService';
+import { rescheduleLessonTransaction } from './rescheduleLessonService';
 
 // Inicializar Firebase Admin SDK si no fue inicializado previamente
 if (getApps().length === 0) {
@@ -372,6 +375,55 @@ export const getPendingBookingBankDetails = onCall(
     }
   }
 );
+
+/**
+ * Cloud Function v2 Callable: Reprogramación atómica de una clase individual
+ * (clases de abonos mensuales confirmados o clases manuales válidas).
+ *
+ * - Permitida únicamente para el profesor o alumno titular autenticado y activo.
+ * - Anticipación mínima de 24 horas respecto al horario original y al horario destino.
+ * - Control optimista obligatorio vía expectedOldDateMs.
+ * - Actualización atómica de lessons, monthlyBookings (cuando corresponde),
+ *   teacherDailySchedule y teacherSlotLocks.
+ */
+export const rescheduleLesson = onCall(
+  {
+    region: 'us-central1',
+    cors: true,
+  },
+  async (request): Promise<RescheduleLessonResponse> => {
+    if (!request.auth || !request.auth.uid) {
+      throw new HttpsError(
+        'unauthenticated',
+        'Debe iniciar sesión para reprogramar una clase.'
+      );
+    }
+
+    const authenticatedUid = request.auth.uid;
+    const data = request.data as RescheduleLessonPayload;
+
+    if (!data || typeof data !== 'object') {
+      throw new HttpsError(
+        'invalid-argument',
+        'Los datos para reprogramar la clase son obligatorios.'
+      );
+    }
+
+    try {
+      return await rescheduleLessonTransaction(db, authenticatedUid, data);
+    } catch (err: any) {
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      console.error('Error al procesar rescheduleLesson:', err);
+      throw new HttpsError(
+        'internal',
+        err?.message || 'Error interno al reprogramar la clase.'
+      );
+    }
+  }
+);
+
 
 
 

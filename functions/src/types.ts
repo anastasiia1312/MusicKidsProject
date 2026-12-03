@@ -161,3 +161,31 @@ export interface GetPendingBookingBankDetailsResponse {
   } | null;
 }
 
+/**
+ * Tipos de datos para la reprogramación atómica de una clase individual
+ */
+export interface RescheduleLessonPayload {
+  lessonId: string;
+  newDate: string; // Formato "YYYY-MM-DD" en America/Argentina/Buenos_Aires
+  newStartTime: string; // Formato "HH:mm" en America/Argentina/Buenos_Aires
+  targetRecurringSlotId: string; // ID de teacherRecurringSlots del mismo profesor
+  expectedOldDateMs: number; // Timestamp en ms de lesson.date actual (concurrencia optimista)
+}
+
+export interface RescheduleLessonResponse {
+  success: boolean;
+  lessonId: string;
+  monthlyBookingId: string | null;
+  bookingType: 'monthly' | 'manual';
+  oldDate: string; // "YYYY-MM-DD"
+  oldStartTime: string; // "HH:mm"
+  newDate: string; // "YYYY-MM-DD"
+  newStartTime: string; // "HH:mm"
+  newEndTime: string; // "HH:mm"
+  newDateMs: number;
+  duration: 45;
+  targetRecurringSlotId: string;
+  rescheduledByRole: 'teacher' | 'student';
+  rescheduleCount: number;
+  message: string;
+}

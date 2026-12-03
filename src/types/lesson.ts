@@ -17,8 +17,17 @@ export interface Lesson {
   status: LessonStatus;
   availabilityId?: string;
   monthlyBookingId?: string;
+  bookingType?: 'monthly' | 'manual' | string;
+  paymentStatus?: 'pending_confirmation' | 'confirmed' | 'expired' | string;
+  expiresAt?: any;
   meetUrl?: string;
   meetSpaceName?: string;
+  // Metadatos opcionales de reprogramación gestionados por el backend
+  previousDate?: Timestamp | any;
+  rescheduledAt?: Timestamp | any;
+  rescheduledBy?: string;
+  rescheduledByRole?: 'teacher' | 'student';
+  rescheduleCount?: number;
   createdAt?: any;
   updatedAt?: any;
   // Campos complementarios resueltos para la UI

@@ -9,6 +9,7 @@ import {
   Clock,
   CheckCircle2,
   Calendar,
+  CalendarClock,
   AlertTriangle,
   X,
   ShieldCheck,
@@ -32,11 +33,18 @@ import {
 } from '../../utils/meetValidation';
 import { formatLessonDateTime } from '../../utils/dateUtils';
 import { useLessonTimeTick } from '../../hooks/useLessonTimeTick';
+import {
+  evaluateLessonRescheduleEligibility,
+  formatPreviousLessonDateTime,
+  isLessonRescheduled,
+  RESCHEDULE_SUCCESS_MESSAGE,
+} from '../../services/rescheduleLessonService';
 import type { Lesson } from '../../types/lesson';
 import type { UserProfile } from '../../types/auth';
 import type { MonthlyBooking } from '../../types/monthlyBooking';
 import { TeacherLayout } from '../../components/teacher/TeacherLayout';
 import { NotificationCenter } from '../../components/shared/NotificationCenter';
+import { RescheduleLessonModal } from '../../components/shared/RescheduleLessonModal';
 
 interface TeacherDashboardProps {
   onNavigate: (path: string) => void;
@@ -185,6 +193,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
   } | null>(null);
   const [provisioningBookingIds, setProvisioningBookingIds] = useState<Record<string, boolean>>({});
   const [showExpiredBookingsHistory, setShowExpiredBookingsHistory] = useState(false);
+  const [selectedLessonForReschedule, setSelectedLessonForReschedule] = useState<Lesson | null>(
+    null
+  );
 
   const studentNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -416,6 +427,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
     const meetAccess = evaluateLessonMeetAccess(lesson, nowMs);
     const durationMinutes = resolveLessonDurationMinutes(lesson);
     const isCancelled = temporalState.phase === 'cancelled';
+    const rescheduleEligibility = evaluateLessonRescheduleEligibility(lesson, nowMs);
+    const isRescheduled = isLessonRescheduled(lesson);
+    const previousDateLabel = formatPreviousLessonDateTime(lesson);
 
     const canProvisionMissingMeet =
       !isCancelled &&
@@ -486,6 +500,19 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                   <span>Abono confirmado</span>
                 </div>
               )}
+              {!isCancelled && isRescheduled && (
+                <div
+                  className="inline-flex items-center gap-1 bg-sky-50 text-[#00537A] border border-sky-200 text-[12px] font-bold px-2.5 py-0.5 rounded-full"
+                  title={
+                    previousDateLabel
+                      ? `Horario inmediatamente anterior: ${previousDateLabel}`
+                      : 'Clase reprogramada'
+                  }
+                >
+                  <CalendarClock className="w-3 h-3 text-[#00537A]" />
+                  <span>Reprogramada</span>
+                </div>
+              )}
             </div>
 
             {/* Título de la clase */}
@@ -511,9 +538,19 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span>{formatLessonDateTime(lesson.date)}</span>
+                <span className="font-semibold text-slate-800">
+                  {formatLessonDateTime(lesson.date)}
+                </span>
+                {isRescheduled && previousDateLabel && (
+                  <span
+                    className="text-[12px] text-slate-400 line-through"
+                    title="Horario inmediatamente anterior"
+                  >
+                    {previousDateLabel}
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -613,6 +650,39 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
               );
             })()
           ) : null}
+
+          {/* Botón Reprogramar clase */}
+          {rescheduleEligibility.showButton &&
+            (rescheduleEligibility.canReschedule ? (
+              <button
+                id={`btn-reschedule-lesson-${lesson.id}`}
+                type="button"
+                onClick={() => setSelectedLessonForReschedule(lesson)}
+                className="mk-btn bg-white hover:bg-[#E8F3F8] active:scale-95 text-[#00537A] border border-[#00537A]/25 font-semibold rounded-full shadow-2xs transition-all cursor-pointer whitespace-nowrap text-center flex items-center justify-center gap-1.5"
+              >
+                <CalendarClock className="w-4 h-4 shrink-0" />
+                <span>Reprogramar clase</span>
+              </button>
+            ) : (
+              <div className="flex flex-col items-stretch sm:items-center gap-1">
+                <button
+                  id={`btn-reschedule-lesson-${lesson.id}`}
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  title={rescheduleEligibility.disabledReason || undefined}
+                  className="mk-btn bg-slate-100 text-slate-400 border border-slate-200 font-semibold rounded-full shadow-2xs cursor-not-allowed whitespace-nowrap text-center flex items-center justify-center gap-1.5"
+                >
+                  <CalendarClock className="w-4 h-4 shrink-0" />
+                  <span>Reprogramar clase</span>
+                </button>
+                {rescheduleEligibility.disabledReason && (
+                  <span className="text-[11px] font-medium text-slate-500 text-center sm:max-w-[210px] leading-tight">
+                    {rescheduleEligibility.disabledReason}
+                  </span>
+                )}
+              </div>
+            ))}
 
           {/* Botón Aula Virtual */}
           {!isCancelled && (
@@ -1167,6 +1237,24 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
           </div>
         </div>
       )}
+      {/* MODAL COMPARTIDO DE REPROGRAMACIÓN DE CLASE */}
+      <RescheduleLessonModal
+        isOpen={Boolean(selectedLessonForReschedule)}
+        lesson={selectedLessonForReschedule}
+        linkedBooking={
+          selectedLessonForReschedule?.monthlyBookingId
+            ? bookingByIdMap.get(selectedLessonForReschedule.monthlyBookingId) || null
+            : null
+        }
+        knownOtherLessons={lessons}
+        onClose={() => setSelectedLessonForReschedule(null)}
+        onRefreshData={loadData}
+        onRescheduled={async () => {
+          setSelectedLessonForReschedule(null);
+          setConfirmSuccessMessage(RESCHEDULE_SUCCESS_MESSAGE);
+          await loadData();
+        }}
+      />
     </TeacherLayout>
   );
 };
