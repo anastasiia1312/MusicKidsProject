@@ -84,7 +84,6 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
   onBlockDateOccurrence,
   onDelete,
   onRestoreException,
-  onNavigate,
 }) => {
   const [isRestoring, setIsRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
@@ -135,13 +134,6 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
     } catch (err: any) {
       setRestoreError(err?.message || 'Error al restablecer la disponibilidad.');
       setIsRestoring(false);
-    }
-  };
-
-  const handleGoToClasses = () => {
-    onClose();
-    if (onNavigate) {
-      onNavigate('/teacher/classes');
     }
   };
 
@@ -454,19 +446,6 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
                     <span>Restablecer disponibilidad para esta fecha</span>
                   </>
                 )}
-              </button>
-            </div>
-          )}
-
-          {/* Caso D: Clase reservada */}
-          {isBooked && (
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleGoToClasses}
-                className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors cursor-pointer"
-              >
-                Gestionar en Mis Clases
               </button>
             </div>
           )}
