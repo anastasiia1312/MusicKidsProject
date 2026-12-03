@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { TeacherLayout } from '../../components/teacher/TeacherLayout';
+import { useLessonTimeTick } from '../../hooks/useLessonTimeTick';
 import {
   fetchTeacherStatsData,
   calculateTeacherStats,
@@ -67,15 +68,19 @@ export const TeacherStats: React.FC<TeacherStatsProps> = ({ onNavigate }) => {
     loadData();
   }, [user?.uid]);
 
-  // Cálculo de estadísticas en memoria según el período seleccionado
+  // Actualización reactiva exacta en transiciones de inicio/fin de clases sin recargar
+  const nowMs = useLessonTimeTick(rawData.lessons);
+
+  // Cálculo de estadísticas en memoria según el período seleccionado y la hora actual
   const stats: TeacherStatsResult = useMemo(() => {
     return calculateTeacherStats(
       rawData,
       selectedPeriod,
       customStartDate,
-      customEndDate
+      customEndDate,
+      new Date(nowMs)
     );
-  }, [rawData, selectedPeriod, customStartDate, customEndDate]);
+  }, [rawData, selectedPeriod, customStartDate, customEndDate, nowMs]);
 
   // Formato de moneda ARS
   const formatCurrency = (val: number) => {

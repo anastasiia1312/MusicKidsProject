@@ -6,7 +6,9 @@
  * 2. Un abono mensual de $65.000 ARS con 4 clases representa un único ingreso de $65.000 ARS
  *    (no multiplicar por la cantidad de clases ni duplicar abonos y clases).
  * 3. Pagos recibidos: solo abonos confirmados (status === 'confirmed'). Excluir transferencias pendientes.
- * 4. Clases realizadas: solo clases con status === 'completed'. No asumir por fecha pasada.
+ * 4. Clases realizadas: toda clase válida cuya hora de finalización ya pasó (nowMs >= endMs,
+ *    coherente con "Clase pasada" en meetValidation.ts) o con estado histórico 'completed'.
+ *    Excluye canceladas, expiradas y pendientes de confirmación de pago.
  * 5. Alumnos activos: contar alumnos únicos en el período sin duplicados.
  * 6. Tasa de asistencia: la plataforma no cuenta con sistema independiente de presentismo;
  *    mostrar "Datos no disponibles" sin inventar valores ficticios.
@@ -20,6 +22,11 @@ import { getTeacherLessons } from './lessonService';
 import { getTeacherMonthlyBookings } from './monthlyBookingConfirmationService';
 import { getTeacherRecurringSlots } from './recurringScheduleService';
 import { getStudents } from './lessonService';
+import {
+  getLessonTimeWindow,
+  getLessonTemporalState,
+  isLessonExpiredReservation,
+} from '../utils/meetValidation';
 
 export type StatsPeriodKey =
   | 'this_month'
@@ -398,6 +405,167 @@ function getMonthKeysInRange(start: Date, end: Date): string[] {
   return keys;
 }
 
+export type StatsLessonCategory = 'completed' | 'scheduled' | 'cancelled' | 'excluded';
+
+const BLOCKED_LESSON_PAYMENT_STATUSES = new Set([
+  'pending_confirmation',
+  'pending_payment',
+  'pending',
+  'expired',
+  'cancelled',
+  'refunded',
+]);
+
+interface ClassifiedLessonCounts {
+  completed: number;
+  scheduled: number;
+  cancelled: number;
+  excluded: number;
+  /** Subconjunto de `scheduled` que está actualmente en curso; nunca suma nuevamente a `total`. */
+  inProgress: number;
+  /** Siempre garantiza `total === completed + scheduled + cancelled`. */
+  total: number;
+}
+
+/**
+ * Verifica que un abono mensual cuente con evidencia real de confirmación de pago
+ * (y no sea únicamente un estado inferido por el fallback `reconstructMonthlyBookingsFromLessons`
+ * ante la ausencia de `paymentStatus === 'pending_confirmation'`).
+ */
+function hasConfirmedMonthlyBookingEvidence(booking?: MonthlyBooking): boolean {
+  if (!booking || booking.status !== 'confirmed') {
+    return false;
+  }
+
+  // Confirmación explícita persistida en Firestore
+  if (booking.confirmedAt) {
+    return true;
+  }
+
+  // Compatibilidad con documentos históricos de Fase 1 en `monthlyBookings`
+  // (que almacenan precio real > 0 y/u ocurrencias con `endTime` completo, a diferencia
+  // del objeto reconstruido en memoria que deja totalPrice/price en 0 y endTime en '').
+  const hasRealPrice =
+    (typeof booking.totalPrice === 'number' && !isNaN(booking.totalPrice) && booking.totalPrice > 0) ||
+    (typeof booking.price === 'number' && !isNaN(booking.price) && booking.price > 0);
+
+  const hasStructuredOccurrences =
+    Array.isArray(booking.occurrences) &&
+    booking.occurrences.length > 0 &&
+    booking.occurrences.some(
+      (occ) => Boolean(occ && typeof occ.endTime === 'string' && occ.endTime.trim().length > 0)
+    );
+
+  return hasRealPrice || hasStructuredOccurrences;
+}
+
+/**
+ * Clasificador puro y centralizado de clases para las estadísticas del profesor.
+ * Reutiliza la lógica temporal existente en `meetValidation.ts` (`getLessonTimeWindow`,
+ * `getLessonTemporalState`, `isLessonExpiredReservation`) para mantener coherencia total
+ * con la vista "Clase pasada" del dashboard sin modificar documentos de Firestore.
+ */
+export function classifyLessonForStats(
+  lesson: Lesson | null | undefined,
+  nowMs: number,
+  bookingsById?: ReadonlyMap<string, MonthlyBooking>
+): StatsLessonCategory {
+  if (!lesson || !Number.isFinite(nowMs)) {
+    return 'excluded';
+  }
+
+  // 1. Validar ventana temporal interpretable (inicio + duración)
+  const window = getLessonTimeWindow(lesson);
+  if (!window) {
+    return 'excluded';
+  }
+
+  // 2. Excluir reservas expiradas (persistidas o vencidas tras 24h sin procesar aún por Cloud Function)
+  if (isLessonExpiredReservation(lesson, nowMs)) {
+    return 'excluded';
+  }
+
+  // 3. Canceladas: nunca se contabilizan como realizadas ni como programadas
+  if (lesson.status === 'cancelled') {
+    return 'cancelled';
+  }
+
+  // 4. Validar estado de pago / confirmación
+  const rawPaymentStatus =
+    typeof (lesson as any).paymentStatus === 'string'
+      ? (lesson as any).paymentStatus.trim()
+      : '';
+
+  if (rawPaymentStatus && BLOCKED_LESSON_PAYMENT_STATUSES.has(rawPaymentStatus)) {
+    return 'excluded';
+  }
+
+  const monthlyBookingId =
+    typeof lesson.monthlyBookingId === 'string' ? lesson.monthlyBookingId.trim() : '';
+
+  if (monthlyBookingId) {
+    if (rawPaymentStatus === 'confirmed') {
+      // Confirmación explícita en el documento de la clase
+    } else if (!rawPaymentStatus) {
+      // Compatibilidad con documentos históricos sin paymentStatus:
+      // requiere evidencia real de confirmación en rawData.monthlyBookings
+      const linkedBooking = bookingsById?.get(monthlyBookingId);
+      if (!hasConfirmedMonthlyBookingEvidence(linkedBooking)) {
+        return 'excluded';
+      }
+    } else {
+      return 'excluded';
+    }
+  } else if (rawPaymentStatus && rawPaymentStatus !== 'confirmed') {
+    return 'excluded';
+  }
+
+  // 5. Clasificación temporal excluyente (reutilizando getLessonTemporalState)
+  const temporalState = getLessonTemporalState(lesson, nowMs);
+  if (lesson.status === 'completed' || temporalState.phase === 'past') {
+    return 'completed';
+  }
+
+  return 'scheduled';
+}
+
+function countClassifiedLessons(
+  lessons: Lesson[],
+  nowMs: number,
+  bookingsById: ReadonlyMap<string, MonthlyBooking>
+): ClassifiedLessonCounts {
+  let completed = 0;
+  let scheduled = 0;
+  let cancelled = 0;
+  let excluded = 0;
+  let inProgress = 0;
+
+  for (const lesson of lessons) {
+    const category = classifyLessonForStats(lesson, nowMs, bookingsById);
+    if (category === 'completed') {
+      completed += 1;
+    } else if (category === 'scheduled') {
+      scheduled += 1;
+      if (getLessonTemporalState(lesson, nowMs).phase === 'in_progress') {
+        inProgress += 1;
+      }
+    } else if (category === 'cancelled') {
+      cancelled += 1;
+    } else {
+      excluded += 1;
+    }
+  }
+
+  return {
+    completed,
+    scheduled,
+    cancelled,
+    excluded,
+    inProgress,
+    total: completed + scheduled + cancelled,
+  };
+}
+
 /**
  * Calcula todas las estadísticas a partir de datos crudos del profesor
  */
@@ -408,12 +576,24 @@ export function calculateTeacherStats(
   customEnd?: string,
   referenceDate = new Date()
 ): TeacherStatsResult {
+  const referenceMs = Number.isFinite(referenceDate.getTime())
+    ? referenceDate.getTime()
+    : Date.now();
+
   const { current, previous } = calculatePeriodRanges(
     periodKey,
     customStart,
     customEnd,
     referenceDate
   );
+
+  // Mapa indexado de abonos para verificación de compatibilidad histórica sin nuevas consultas
+  const bookingsById = new Map<string, MonthlyBooking>();
+  for (const booking of rawData.monthlyBookings) {
+    if (booking && typeof booking.id === 'string' && booking.id.trim()) {
+      bookingsById.set(booking.id.trim(), booking);
+    }
+  }
 
   // 1. Filtrar clases para el período actual y previo
   const currentLessons = rawData.lessons.filter((l) =>
@@ -450,15 +630,18 @@ export function calculateTeacherStats(
     return acc + val;
   }, 0);
 
-  // 4. Clases realizadas y programadas
-  const completedLessonsCurrent = currentLessons.filter((l) => l.status === 'completed').length;
-  const completedLessonsPrev = prevLessons.filter((l) => l.status === 'completed').length;
+  // 4. Clases realizadas y programadas (clasificador centralizado y excluyente)
+  const currentLessonCounts = countClassifiedLessons(currentLessons, referenceMs, bookingsById);
+  const prevLessonCounts = countClassifiedLessons(prevLessons, referenceMs, bookingsById);
 
-  const scheduledLessonsCurrent = currentLessons.filter((l) => l.status === 'scheduled').length;
-  const scheduledLessonsPrev = prevLessons.filter((l) => l.status === 'scheduled').length;
+  const completedLessonsCurrent = currentLessonCounts.completed;
+  const completedLessonsPrev = prevLessonCounts.completed;
 
-  const cancelledLessonsCurrent = currentLessons.filter((l) => l.status === 'cancelled').length;
-  const inProgressLessonsCurrent = currentLessons.filter((l) => l.status === 'in_progress').length;
+  const scheduledLessonsCurrent = currentLessonCounts.scheduled;
+  const scheduledLessonsPrev = prevLessonCounts.scheduled;
+
+  const cancelledLessonsCurrent = currentLessonCounts.cancelled;
+  const inProgressLessonsCurrent = currentLessonCounts.inProgress;
 
   // 5. Alumnos activos únicos en el período
   const currentStudentIds = new Set<string>();
@@ -527,25 +710,25 @@ export function calculateTeacherStats(
       return acc + val;
     }, 0);
 
-    // Clases del mes
+    // Clases del mes (mismo clasificador centralizado para Actividad de Clases)
     const monthLessons = rawData.lessons.filter((l) => isLessonInDateRange(l, mStart, mEnd));
-    const completed = monthLessons.filter((l) => l.status === 'completed').length;
-    const scheduled = monthLessons.filter((l) => l.status === 'scheduled').length;
-    const cancelled = monthLessons.filter((l) => l.status === 'cancelled').length;
+    const monthCounts = countClassifiedLessons(monthLessons, referenceMs, bookingsById);
 
     return {
       monthKey: mk,
       monthLabel: `${MONTH_NAMES_SHORT[m - 1]} ${y}`,
       incomeARS: mIncome,
-      completedClasses: completed,
-      scheduledClasses: scheduled,
-      cancelledClasses: cancelled,
-      totalClasses: monthLessons.length,
+      completedClasses: monthCounts.completed,
+      scheduledClasses: monthCounts.scheduled,
+      cancelledClasses: monthCounts.cancelled,
+      totalClasses: monthCounts.total,
     };
   });
 
   // 7. Distribución de clases (Chart 3)
-  const totalClasses = currentLessons.length;
+  // Garantiza total === completed + scheduled + cancelled (excluye expiradas/pendientes;
+  // inProgress es un subconjunto de scheduled y no incrementa nuevamente el total).
+  const totalClasses = currentLessonCounts.total;
   const classDistribution: ClassDistributionData = {
     scheduled: scheduledLessonsCurrent,
     completed: completedLessonsCurrent,
