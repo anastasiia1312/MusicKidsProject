@@ -39,6 +39,119 @@ const MONTH_NAMES_SPANISH = [
   'Diciembre',
 ];
 
+const DAY_NAMES_SPANISH = [
+  'Domingo',
+  'Lunes',
+  'Martes',
+  'Miércoles',
+  'Jueves',
+  'Viernes',
+  'Sábado',
+];
+
+const WEEKDAY_SHORT_EN_TO_INDEX: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+function normalizeTime24h(timeStr?: string): { formatted: string; totalMinutes: number } | null {
+  if (typeof timeStr !== 'string') return null;
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return {
+    formatted: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+    totalMinutes: hours * 60 + minutes,
+  };
+}
+
+function formatMinutesTo24h(totalMinutes: number): string {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function resolveOccurrenceDayOfWeekBA(dateStr?: string): number | null {
+  if (typeof dateStr !== 'string' || !dateStr.trim()) return null;
+  const trimmed = dateStr.trim();
+  const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymdMatch) {
+    const y = parseInt(ymdMatch[1], 10);
+    const m = parseInt(ymdMatch[2], 10);
+    const d = parseInt(ymdMatch[3], 10);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
+    }
+    return null;
+  }
+
+  const parsed = new Date(trimmed);
+  if (isNaN(parsed.getTime())) return null;
+  const shortWeekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    weekday: 'short',
+  }).format(parsed);
+  return shortWeekday in WEEKDAY_SHORT_EN_TO_INDEX
+    ? WEEKDAY_SHORT_EN_TO_INDEX[shortWeekday]
+    : null;
+}
+
+function getWeeklySchedulesFromBooking(
+  booking: MonthlyBooking
+): Array<{ key: string; label: string }> {
+  if (!Array.isArray(booking.occurrences) || booking.occurrences.length === 0) {
+    return [];
+  }
+
+  const uniqueMap = new Map<
+    string,
+    { key: string; dayOfWeek: number; startMinutes: number; label: string }
+  >();
+
+  for (const occ of booking.occurrences) {
+    if (!occ) continue;
+    const dayOfWeek = resolveOccurrenceDayOfWeekBA(occ.date);
+    const parsedStart = normalizeTime24h(occ.startTime);
+    if (dayOfWeek === null || !parsedStart) continue;
+
+    const parsedEnd = normalizeTime24h(occ.endTime);
+    const durationMinutes =
+      typeof occ.duration === 'number' && Number.isFinite(occ.duration) && occ.duration > 0
+        ? occ.duration
+        : 45;
+    const endTimeFormatted = parsedEnd
+      ? parsedEnd.formatted
+      : formatMinutesTo24h(parsedStart.totalMinutes + durationMinutes);
+
+    const key = `${dayOfWeek}_${parsedStart.formatted}_${endTimeFormatted}`;
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, {
+        key,
+        dayOfWeek,
+        startMinutes: parsedStart.totalMinutes,
+        label: `${DAY_NAMES_SPANISH[dayOfWeek]} · ${parsedStart.formatted} a ${endTimeFormatted} hs`,
+      });
+    }
+  }
+
+  return Array.from(uniqueMap.values())
+    .sort((a, b) => {
+      const orderA = (a.dayOfWeek + 6) % 7; // Lunes (0) ... Domingo (6)
+      const orderB = (b.dayOfWeek + 6) % 7;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.startMinutes - b.startMinutes;
+    })
+    .map(({ key, label }) => ({ key, label }));
+}
+
 function toTimestampMs(val: any): number | null {
   if (!val) return null;
   if (typeof val?.toMillis === 'function') {
@@ -475,6 +588,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                 booking.studentName ||
                 props.studentNameById[booking.studentId] ||
                 'Alumno/a';
+              const weeklySchedules = getWeeklySchedulesFromBooking(booking);
 
               return (
                 <article
@@ -500,6 +614,20 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                     >
                       {studentName} · Abono {formatBookingMonth(booking.month)}
                     </p>
+
+                    {weeklySchedules.length > 0 && (
+                      <div
+                        className="space-y-0.5 mk-text-secondary text-slate-700 font-siemreap"
+                        style={{ fontFamily: "'Siemreap', sans-serif" }}
+                      >
+                        {weeklySchedules.map((schedule) => (
+                          <p key={schedule.key} className="flex items-center gap-1.5 leading-snug">
+                            <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                            <span className="font-medium text-slate-800">{schedule.label}</span>
+                          </p>
+                        ))}
+                      </div>
+                    )}
 
                     <div
                       className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mk-text-secondary text-slate-600 font-siemreap"
@@ -555,6 +683,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
               const bankDetails = bankResult?.available ? bankResult.bankDetails : null;
               const validAlias = bankDetails?.alias?.trim() || '';
               const isCopied = copiedBookingId === bookingId;
+              const weeklySchedules = getWeeklySchedulesFromBooking(booking);
 
               return (
                 <article
@@ -581,6 +710,20 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = (props) => 
                       >
                         Abono {formatBookingMonth(booking.month)} · Prof. {teacherName}
                       </p>
+
+                      {weeklySchedules.length > 0 && (
+                        <div
+                          className="space-y-0.5 mk-text-secondary text-slate-700 font-siemreap"
+                          style={{ fontFamily: "'Siemreap', sans-serif" }}
+                        >
+                          {weeklySchedules.map((schedule) => (
+                            <p key={schedule.key} className="flex items-center gap-1.5 leading-snug">
+                              <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              <span className="font-medium text-slate-800">{schedule.label}</span>
+                            </p>
+                          ))}
+                        </div>
+                      )}
 
                       <div
                         className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mk-text-secondary text-slate-600 font-siemreap"
