@@ -15,6 +15,8 @@ import {
   Lock,
   Unlock,
   CheckCircle2,
+  UserPlus,
+  Pencil,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { subscribeToAdminSupportCounts } from '../../services/supportService';
@@ -25,11 +27,15 @@ import {
   calculateUserStats,
   formatRegistrationDate,
   type AdminUserStats,
+  type AdminCreateUserResponse,
+  type AdminUpdateUserResponse,
 } from '../../services/adminService';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { AdminStatCard } from '../../components/admin/AdminStatCard';
 import { UserDetailModal } from '../../components/admin/UserDetailModal';
 import { StatusConfirmationModal } from '../../components/admin/StatusConfirmationModal';
+import { CreateUserModal } from '../../components/admin/CreateUserModal';
+import { EditUserModal } from '../../components/admin/EditUserModal';
 
 interface AdminDashboardProps {
   onNavigate: (path: string) => void;
@@ -58,6 +64,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
   const [statusActionType, setStatusActionType] = useState<'activate' | 'deactivate'>('deactivate');
   const [isStatusModalOpen, setIsStatusModalOpen] = useState<boolean>(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState<boolean>(false);
+
+  // Estados de los modales de creación y edición de usuarios
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
+  const [targetUserForEdit, setTargetUserForEdit] = useState<UserProfile | null>(null);
+  const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
 
   // Notificación de éxito o error tras una acción
   const [statusFeedback, setStatusFeedback] = useState<{
@@ -140,6 +151,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
 
   const clearSearch = () => {
     setSearchTerm('');
+  };
+
+  // Abrir / cerrar modal de creación de usuario
+  const handleUserCreated = async (response: AdminCreateUserResponse) => {
+    setIsCreateModalOpen(false);
+    setStatusFeedback({
+      type: 'success',
+      message: response.message || `Usuario ${response.name} creado correctamente.`,
+    });
+    await loadUsers();
+  };
+
+  // Abrir / cerrar modal de edición de usuario (solo Profesor o Alumno)
+  const handleOpenEdit = (targetUser: UserProfile) => {
+    if (targetUser.role !== 'teacher' && targetUser.role !== 'student') {
+      return;
+    }
+    setTargetUserForEdit(targetUser);
+    setIsEditModalOpen(true);
+  };
+
+  const handleCloseEdit = () => {
+    setIsEditModalOpen(false);
+    setTargetUserForEdit(null);
+  };
+
+  const handleUserUpdated = async (response: AdminUpdateUserResponse) => {
+    setIsEditModalOpen(false);
+    setTargetUserForEdit(null);
+    setStatusFeedback({
+      type: 'success',
+      message: response.message || `Los datos de ${response.name} se actualizaron correctamente.`,
+    });
+    await loadUsers();
   };
 
   // Abrir modal de confirmación de activación / desactivación
@@ -234,18 +279,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
             </h1>
           </div>
 
-          {/* Botón de Actualizar / Refrescar */}
-          <button
-            type="button"
-            id="btn-refresh-users"
-            onClick={loadUsers}
-            disabled={isLoading}
-            className="mk-btn inline-flex items-center justify-center gap-2 rounded-full font-bold text-[#00537A] bg-[#E8F3F8] hover:bg-[#DDF1F8] border border-[#00537A]/20 transition-all cursor-pointer disabled:opacity-50 shrink-0 shadow-2xs"
-            title="Recargar datos de Firestore"
-          >
-            <RotateCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Actualizar</span>
-          </button>
+          {/* Acciones de Cabecera: Nuevo usuario + Actualizar */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="btn-new-user"
+              onClick={() => {
+                setStatusFeedback(null);
+                setIsCreateModalOpen(true);
+              }}
+              className="mk-btn inline-flex items-center justify-center gap-2 rounded-full font-bold text-white bg-[#00537A] hover:bg-[#004262] transition-all cursor-pointer shadow-2xs"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Nuevo usuario</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-refresh-users"
+              onClick={loadUsers}
+              disabled={isLoading}
+              className="mk-btn inline-flex items-center justify-center gap-2 rounded-full font-bold text-[#00537A] bg-[#E8F3F8] hover:bg-[#DDF1F8] border border-[#00537A]/20 transition-all cursor-pointer disabled:opacity-50 shrink-0 shadow-2xs"
+              title="Recargar datos de Firestore"
+            >
+              <RotateCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Actualizar</span>
+            </button>
+          </div>
         </div>
 
         {/* 1. RESUMEN DE USUARIOS (3 TARJETAS CON ESTADÍSTICAS) */}
@@ -579,6 +639,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
                               <span>Ver perfil</span>
                             </button>
 
+                            {/* Editar datos básicos (exclusivamente Profesor o Alumno) */}
+                            {(item.role === 'teacher' || item.role === 'student') && (
+                              <button
+                                type="button"
+                                id={`btn-edit-user-${item.uid}`}
+                                onClick={() => handleOpenEdit(item)}
+                                className="min-h-[44px] sm:min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] sm:text-[13px] font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-all cursor-pointer shadow-2xs"
+                                title="Editar datos básicos del usuario"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                                <span>Editar</span>
+                              </button>
+                            )}
+
                             {/* Acción de Cambio de Estado */}
                             {isSelfAdmin ? (
                               <span
@@ -683,6 +757,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
         targetUser={targetUserForStatus}
         actionType={statusActionType}
         isLoading={isUpdatingStatus}
+      />
+
+      {/* MODAL DE CREACIÓN DE USUARIO */}
+      <CreateUserModal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+        onCreated={handleUserCreated}
+      />
+
+      {/* MODAL DE EDICIÓN DE DATOS BÁSICOS DE USUARIO */}
+      <EditUserModal
+        user={targetUserForEdit}
+        isOpen={isEditModalOpen}
+        onClose={handleCloseEdit}
+        onUpdated={handleUserUpdated}
       />
     </AdminLayout>
   );

@@ -189,3 +189,47 @@ export interface RescheduleLessonResponse {
   rescheduleCount: number;
   message: string;
 }
+
+/**
+ * Tipos de datos para la gestión administrativa de usuarios (crear y editar datos básicos)
+ */
+export type AdminManagedUserRole = 'teacher' | 'student';
+
+export interface AdminCreateUserPayload {
+  name: string;
+  email: string;
+  password: string;
+  birthDate: string; // Formato "YYYY-MM-DD"
+  role: AdminManagedUserRole;
+}
+
+export interface AdminCreateUserResponse {
+  success: boolean;
+  uid: string;
+  name: string;
+  email: string;
+  birthDate: string;
+  role: AdminManagedUserRole;
+  status: 'active';
+  message: string;
+}
+
+export interface AdminUpdateUserPayload {
+  targetUid: string;
+  name: string;
+  email: string;
+  birthDate: string; // Formato "YYYY-MM-DD" o "" si el usuario existente no tenía fecha cargada
+}
+
+export interface AdminUpdateUserResponse {
+  success: boolean;
+  uid: string;
+  name: string;
+  email: string;
+  birthDate: string;
+  role: AdminManagedUserRole;
+  emailChanged: boolean;
+  emailVerified: boolean;
+  message: string;
+}
+

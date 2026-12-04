@@ -7,6 +7,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { initializeApp, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import type {
   CreateMonthlyBookingPayload,
@@ -25,6 +26,10 @@ import type {
   GetPendingBookingBankDetailsResponse,
   RescheduleLessonPayload,
   RescheduleLessonResponse,
+  AdminCreateUserPayload,
+  AdminCreateUserResponse,
+  AdminUpdateUserPayload,
+  AdminUpdateUserResponse,
 } from './types';
 import {
   createMonthlyBookingTransaction,
@@ -36,6 +41,7 @@ import {
 } from './monthlyBookingService';
 import { createManualLessonTransaction } from './manualLessonService';
 import { rescheduleLessonTransaction } from './rescheduleLessonService';
+import { adminCreateUserService, adminUpdateUserService } from './adminUserService';
 
 // Inicializar Firebase Admin SDK si no fue inicializado previamente
 if (getApps().length === 0) {
@@ -43,6 +49,7 @@ if (getApps().length === 0) {
 }
 
 const db = getFirestore();
+const adminAuth = getAuth();
 
 /**
  * Función Callable mínima de prueba para verificar conectividad y autenticación
@@ -424,6 +431,70 @@ export const rescheduleLesson = onCall(
   }
 );
 
+/**
+ * Cloud Function v2 Callable: Creación de usuarios (Profesor o Alumno) desde el Panel de Administración.
+ * - Protegida por autenticación y verificación de administrador activo en servidor.
+ * - Crea la cuenta en Firebase Authentication y Firestore con el mismo UID sin alterar la sesión del admin.
+ * - Revierte la cuenta en Authentication si falla Firestore para evitar usuarios huérfanos.
+ */
+export const adminCreateUser = onCall(
+  {
+    region: 'us-central1',
+    cors: true,
+  },
+  async (request): Promise<AdminCreateUserResponse> => {
+    if (!request.auth || !request.auth.uid) {
+      throw new HttpsError(
+        'unauthenticated',
+        'Debe iniciar sesión como administrador para crear usuarios.'
+      );
+    }
 
+    const callerUid = request.auth.uid;
+    const data = request.data as AdminCreateUserPayload;
 
+    try {
+      return await adminCreateUserService(db, adminAuth, callerUid, data);
+    } catch (err: any) {
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      console.error('Error interno al procesar adminCreateUser (sin credenciales).');
+      throw new HttpsError('internal', 'No se pudo crear el usuario en este momento.');
+    }
+  }
+);
 
+/**
+ * Cloud Function v2 Callable: Modificación de datos básicos de usuarios existentes
+ * (nombre y apellido, correo electrónico y fecha de nacimiento) desde el Panel de Administración.
+ * - Restringida a administradores activos y exclusivamente a usuarios con rol Profesor o Alumno.
+ * - Prohíbe modificar el rol y mantiene sincronizados Authentication y Firestore con rollback seguro.
+ */
+export const adminUpdateUser = onCall(
+  {
+    region: 'us-central1',
+    cors: true,
+  },
+  async (request): Promise<AdminUpdateUserResponse> => {
+    if (!request.auth || !request.auth.uid) {
+      throw new HttpsError(
+        'unauthenticated',
+        'Debe iniciar sesión como administrador para editar usuarios.'
+      );
+    }
+
+    const callerUid = request.auth.uid;
+    const data = request.data as AdminUpdateUserPayload;
+
+    try {
+      return await adminUpdateUserService(db, adminAuth, callerUid, data);
+    } catch (err: any) {
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      console.error('Error interno al procesar adminUpdateUser.');
+      throw new HttpsError('internal', 'No se pudo actualizar el usuario en este momento.');
+    }
+  }
+);

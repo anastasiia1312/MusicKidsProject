@@ -1,5 +1,6 @@
 import { collection, getDocs, doc, updateDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import { httpsCallable } from 'firebase/functions';
+import { db, functions } from './firebase';
 import type { UserProfile, UserRole, UserStatus } from '../types/auth';
 
 export interface AdminUserStats {
@@ -151,3 +152,242 @@ export async function updateUserStatus(
     throw error;
   }
 }
+
+export type AdminManagedUserRole = 'teacher' | 'student';
+
+export interface AdminCreateUserPayload {
+  name: string;
+  email: string;
+  password: string;
+  birthDate: string; // Formato "YYYY-MM-DD"
+  role: AdminManagedUserRole;
+}
+
+export interface AdminCreateUserResponse {
+  success: boolean;
+  uid: string;
+  name: string;
+  email: string;
+  birthDate: string;
+  role: AdminManagedUserRole;
+  status: 'active';
+  message: string;
+}
+
+export interface AdminUpdateUserPayload {
+  targetUid: string;
+  name: string;
+  email: string;
+  birthDate: string;
+}
+
+export interface AdminUpdateUserResponse {
+  success: boolean;
+  uid: string;
+  name: string;
+  email: string;
+  birthDate: string;
+  role: AdminManagedUserRole;
+  emailChanged: boolean;
+  emailVerified: boolean;
+  message: string;
+}
+
+const ADMIN_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ADMIN_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function getTodayBuenosAiresDateStr(nowDate: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(nowDate);
+}
+
+export function validateBirthDateInput(
+  birthDate: string,
+  allowEmpty: boolean,
+  nowDate: Date = new Date()
+): string | null {
+  const trimmed = birthDate.trim();
+  if (!trimmed) {
+    return allowEmpty ? null : 'Ingresá la fecha de nacimiento.';
+  }
+
+  const match = trimmed.match(ADMIN_DATE_REGEX);
+  if (!match) {
+    return 'La fecha de nacimiento no es válida.';
+  }
+
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const day = parseInt(match[3], 10);
+
+  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return 'La fecha de nacimiento no es válida.';
+  }
+
+  const parsedUtc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    isNaN(parsedUtc.getTime()) ||
+    parsedUtc.getUTCFullYear() !== year ||
+    parsedUtc.getUTCMonth() !== month - 1 ||
+    parsedUtc.getUTCDate() !== day
+  ) {
+    return 'La fecha de nacimiento no corresponde a un día válido.';
+  }
+
+  const maxDate = getTodayBuenosAiresDateStr(nowDate);
+  if (trimmed > maxDate) {
+    return 'La fecha de nacimiento no puede ser una fecha futura.';
+  }
+
+  return null;
+}
+
+export function validateAdminCreateUserInput(input: {
+  name: string;
+  email: string;
+  password: string;
+  birthDate: string;
+  role: string;
+}): string | null {
+  const trimmedName = input.name.trim();
+  if (!trimmedName) return 'Ingresá el nombre y apellido.';
+  if (trimmedName.length < 2) return 'El nombre y apellido debe tener al menos 2 caracteres.';
+  if (trimmedName.length > 120) return 'El nombre y apellido no puede superar los 120 caracteres.';
+
+  const trimmedEmail = input.email.trim().toLowerCase();
+  if (!trimmedEmail) return 'Ingresá el correo electrónico.';
+  if (!ADMIN_EMAIL_REGEX.test(trimmedEmail)) return 'Ingresá un correo electrónico válido.';
+
+  if (!input.password) return 'Ingresá la contraseña inicial.';
+  if (input.password.length < 6) {
+    return 'La contraseña es demasiado débil. Utilizá al menos 6 caracteres.';
+  }
+  if (input.password.length > 128) {
+    return 'La contraseña no puede superar los 128 caracteres.';
+  }
+
+  const birthDateError = validateBirthDateInput(input.birthDate, false);
+  if (birthDateError) return birthDateError;
+
+  if (input.role !== 'teacher' && input.role !== 'student') {
+    return 'Seleccioná si el usuario será Profesor o Alumno.';
+  }
+
+  return null;
+}
+
+export function validateAdminUpdateUserInput(
+  input: {
+    name: string;
+    email: string;
+    birthDate: string;
+  },
+  allowEmptyBirthDate: boolean
+): string | null {
+  const trimmedName = input.name.trim();
+  if (!trimmedName) return 'Ingresá el nombre y apellido.';
+  if (trimmedName.length < 2) return 'El nombre y apellido debe tener al menos 2 caracteres.';
+  if (trimmedName.length > 120) return 'El nombre y apellido no puede superar los 120 caracteres.';
+
+  const trimmedEmail = input.email.trim().toLowerCase();
+  if (!trimmedEmail) return 'Ingresá el correo electrónico.';
+  if (!ADMIN_EMAIL_REGEX.test(trimmedEmail)) return 'Ingresá un correo electrónico válido.';
+
+  const birthDateError = validateBirthDateInput(input.birthDate, allowEmptyBirthDate);
+  if (birthDateError) return birthDateError;
+
+  return null;
+}
+
+export function parseAdminUserError(error: any, fallbackMessage: string): string {
+  const rawCode = typeof error?.code === 'string' ? error.code : '';
+  const code = rawCode.replace(/^functions\//i, '').toLowerCase();
+  const rawMessage = typeof error?.message === 'string' ? error.message.trim() : '';
+  const isSafeServerMessage =
+    Boolean(rawMessage) &&
+    !rawMessage.includes('INTERNAL') &&
+    !rawMessage.includes('FirebaseError');
+
+  switch (code) {
+    case 'unauthenticated':
+      return 'Tu sesión expiró. Iniciá sesión nuevamente como administrador.';
+    case 'permission-denied':
+      return isSafeServerMessage
+        ? rawMessage
+        : 'No tenés permisos de administrador activo para realizar esta operación.';
+    case 'already-exists':
+      return isSafeServerMessage
+        ? rawMessage
+        : 'Ya existe una cuenta registrada con este correo electrónico.';
+    case 'invalid-argument':
+      return isSafeServerMessage
+        ? rawMessage
+        : 'Revisá los datos ingresados e intentá nuevamente.';
+    case 'not-found':
+      return isSafeServerMessage
+        ? rawMessage
+        : 'No se encontró el usuario o el servicio solicitado no está disponible en este momento.';
+    default:
+      return isSafeServerMessage ? rawMessage : fallbackMessage;
+  }
+}
+
+/**
+ * Invoca la Cloud Function callable `adminCreateUser` (us-central1).
+ * Nunca utiliza firebase/auth del cliente ni modifica la sesión del administrador.
+ */
+export async function adminCreateUser(
+  payload: AdminCreateUserPayload,
+  executor?: (cleanPayload: AdminCreateUserPayload) => Promise<AdminCreateUserResponse>
+): Promise<AdminCreateUserResponse> {
+  const cleanPayload: AdminCreateUserPayload = {
+    name: payload.name.trim(),
+    email: payload.email.trim().toLowerCase(),
+    password: payload.password,
+    birthDate: payload.birthDate.trim(),
+    role: payload.role,
+  };
+
+  if (executor) {
+    return await executor(cleanPayload);
+  }
+
+  const callable = httpsCallable<AdminCreateUserPayload, AdminCreateUserResponse>(
+    functions,
+    'adminCreateUser'
+  );
+  const result = await callable(cleanPayload);
+  return result.data;
+}
+
+/**
+ * Invoca la Cloud Function callable `adminUpdateUser` (us-central1).
+ * Envía exclusivamente targetUid, name, email y birthDate (nunca role).
+ */
+export async function adminUpdateUser(
+  payload: AdminUpdateUserPayload,
+  executor?: (cleanPayload: AdminUpdateUserPayload) => Promise<AdminUpdateUserResponse>
+): Promise<AdminUpdateUserResponse> {
+  const cleanPayload: AdminUpdateUserPayload = {
+    targetUid: payload.targetUid.trim(),
+    name: payload.name.trim(),
+    email: payload.email.trim().toLowerCase(),
+    birthDate: payload.birthDate.trim(),
+  };
+
+  if (executor) {
+    return await executor(cleanPayload);
+  }
+
+  const callable = httpsCallable<AdminUpdateUserPayload, AdminUpdateUserResponse>(
+    functions,
+    'adminUpdateUser'
+  );
+  const result = await callable(cleanPayload);
+  return result.data;
+}
+
