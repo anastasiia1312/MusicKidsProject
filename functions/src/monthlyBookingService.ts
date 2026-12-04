@@ -15,6 +15,7 @@ import type {
   ConfirmMonthlyBookingPaymentResponse,
   GetTeacherPublicAvailabilityResponse,
   SanitizedOccupiedInterval,
+  ExpireMonthlyBookingsPayload,
   ExpireMonthlyBookingsResponse,
   ProvisionMonthlyBookingMeetPayload,
   ProvisionMonthlyBookingMeetResponse,
@@ -700,48 +701,153 @@ export function isValidMeetUrl(url: any): boolean {
  * provisiona su propia sala única de Google Meet en una operación separada mediante
  * `provisionMonthlyBookingMeetService`.
  */
+function isSafeDocumentId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return (
+    trimmed.length > 0 &&
+    trimmed.length <= 200 &&
+    !trimmed.includes('/') &&
+    trimmed !== '.' &&
+    trimmed !== '..'
+  );
+}
+
+/**
+ * Verifica si una cuenta de usuario está activa.
+ * Por compatibilidad con cuentas existentes (igual que firestore.rules y adminUserService),
+ * si el campo `status` no está definido se considera 'active'; cualquier otro valor distinto
+ * de 'active' (ej. 'disabled', 'inactive', null, '') o `isActive === false` es rechazado.
+ */
+function isUserAccountActive(userData: Record<string, any> | undefined): boolean {
+  if (!userData) return false;
+  if (userData.isActive === false) return false;
+  const effectiveStatus = userData.status === undefined ? 'active' : userData.status;
+  return effectiveStatus === 'active';
+}
+
+function isBookingExpiredAt(
+  bookingData: Record<string, any> | null | undefined,
+  nowMs: number
+): boolean {
+  if (!bookingData) return false;
+  if (bookingData.status === 'expired') return true;
+  if (!bookingData.expiresAt) return false;
+  const expMs = bookingData.expiresAt?.toDate
+    ? bookingData.expiresAt.toDate().getTime()
+    : new Date(bookingData.expiresAt).getTime();
+  return Number.isFinite(expMs) && expMs <= nowMs;
+}
+
+export interface ExpireSingleBookingGuardOptions {
+  expectedOwnerUid: string;
+  expectedOwnerRole: 'teacher' | 'student';
+  requireExpiredAtMs: number;
+}
+
 export async function confirmMonthlyBookingPaymentTransaction(
   db: admin.firestore.Firestore,
   authenticatedTeacherId: string,
   payload: ConfirmMonthlyBookingPaymentPayload
 ): Promise<ConfirmMonthlyBookingPaymentResponse> {
-  const { bookingId } = payload;
-  if (!bookingId || typeof bookingId !== 'string') {
-    throw new HttpsError('invalid-argument', 'El identificador del abono es obligatorio.');
+  // 1. Validación estricta de autenticación y parámetros ANTES de cualquier lectura o mutación
+  if (!isSafeDocumentId(authenticatedTeacherId)) {
+    throw new HttpsError(
+      'unauthenticated',
+      'Debe iniciar sesión como profesor para confirmar pagos de abonos.'
+    );
+  }
+  const sanitizedTeacherId = authenticatedTeacherId.trim();
+
+  if (!payload || typeof payload !== 'object' || !isSafeDocumentId(payload.bookingId)) {
+    throw new HttpsError(
+      'invalid-argument',
+      'El identificador del abono es obligatorio y debe ser válido.'
+    );
+  }
+  const sanitizedBookingId = payload.bookingId.trim();
+
+  // 2. Verificar existencia del perfil, rol 'teacher' y cuenta activa ANTES de acceder a la reserva
+  const teacherRef = db.doc(`users/${sanitizedTeacherId}`);
+  const preTeacherSnap = await teacherRef.get();
+  if (!preTeacherSnap.exists) {
+    throw new HttpsError(
+      'permission-denied',
+      'No tiene autorización para confirmar pagos de abonos.'
+    );
+  }
+  const preTeacherData = preTeacherSnap.data() || {};
+  if (preTeacherData.role !== 'teacher' || !isUserAccountActive(preTeacherData)) {
+    throw new HttpsError(
+      'permission-denied',
+      'Solo un profesor activo puede confirmar pagos de abonos.'
+    );
   }
 
   const { now: nowServer } = getBuenosAiresNow();
-  const bookingRef = db.doc(`monthlyBookings/${bookingId.trim()}`);
+  const bookingRef = db.doc(`monthlyBookings/${sanitizedBookingId}`);
 
-  // Consultar lecciones vinculadas por bookingId para asegurar consistencia
+  // 3. Verificar pertenencia de la reserva ANTES de cualquier expiración, consulta extra o respuesta de estado
+  const preBookingSnap = await bookingRef.get();
   let linkedLessonsSnap: admin.firestore.QuerySnapshot | null = null;
-  try {
-    linkedLessonsSnap = await db
-      .collection('lessons')
-      .where('monthlyBookingId', '==', bookingId.trim())
-      .get();
-  } catch (err) {
-    console.warn('Aviso al consultar lecciones vinculadas:', err);
-  }
 
-  // Verificación previa de expiración y persistencia atómica si ya vencieron las 24h
-  const preBookingSnap = await bookingRef.get().catch(() => null);
-  if (preBookingSnap && preBookingSnap.exists) {
-    const bData = preBookingSnap.data()!;
-    let isExpired = bData.status === 'expired';
-    if (!isExpired && bData.expiresAt && bData.status !== 'confirmed') {
-      const expMs = bData.expiresAt.toDate
-        ? bData.expiresAt.toDate().getTime()
-        : new Date(bData.expiresAt).getTime();
-      if (!isNaN(expMs) && expMs <= nowServer.getTime()) {
-        isExpired = true;
+  if (preBookingSnap.exists) {
+    const preBookingData = preBookingSnap.data()!;
+    if (preBookingData.teacherId !== sanitizedTeacherId) {
+      throw new HttpsError(
+        'permission-denied',
+        'No tiene autorización para confirmar pagos de este abono.'
+      );
+    }
+
+    // Solo para el profesor titular activo verificado: expiración atómica si vencieron las 24h
+    if (
+      preBookingData.status !== 'confirmed' &&
+      preBookingData.status !== 'cancelled' &&
+      isBookingExpiredAt(preBookingData, nowServer.getTime())
+    ) {
+      const expireRes = await expireSingleBookingDocument(db, sanitizedBookingId, {
+        expectedOwnerUid: sanitizedTeacherId,
+        expectedOwnerRole: 'teacher',
+        requireExpiredAtMs: nowServer.getTime(),
+      });
+      if (expireRes.reason !== 'already_confirmed') {
+        throw new HttpsError(
+          'failed-precondition',
+          'El plazo de retención de 24 horas ha vencido. El abono se encuentra expirado y los horarios han sido liberados.'
+        );
       }
     }
-    if (isExpired && bData.status !== 'confirmed') {
-      await expireSingleBookingDocument(db, bookingId.trim());
+
+    // Consultar lecciones vinculadas por bookingId únicamente después de validar autorización y pertenencia
+    try {
+      linkedLessonsSnap = await db
+        .collection('lessons')
+        .where('monthlyBookingId', '==', sanitizedBookingId)
+        .get();
+    } catch (err) {
+      console.warn('Aviso al consultar lecciones vinculadas:', err);
+    }
+  } else {
+    // Fallback legacy: reconstrucción únicamente si existen lecciones pertenecientes exclusivamente al profesor
+    try {
+      linkedLessonsSnap = await db
+        .collection('lessons')
+        .where('monthlyBookingId', '==', sanitizedBookingId)
+        .get();
+    } catch (err) {
+      console.warn('Aviso al consultar lecciones vinculadas:', err);
+    }
+
+    if (
+      !linkedLessonsSnap ||
+      linkedLessonsSnap.empty ||
+      linkedLessonsSnap.docs.some((d) => d.data()?.teacherId !== sanitizedTeacherId)
+    ) {
+      // Mismo código y mensaje que reserva ajena para evitar oráculo de existencia
       throw new HttpsError(
-        'failed-precondition',
-        'El plazo de retención de 24 horas ha vencido. El abono se encuentra expirado y los horarios han sido liberados.'
+        'permission-denied',
+        'No tiene autorización para confirmar pagos de este abono.'
       );
     }
   }
@@ -750,6 +856,22 @@ export async function confirmMonthlyBookingPaymentTransaction(
     // ==========================================
     // 1. TODAS LAS LECTURAS (READS) PRIMERO
     // ==========================================
+    // Re-verificación atómica del perfil docente dentro de la transacción (evita condiciones de carrera)
+    const txTeacherSnap = await transaction.get(teacherRef);
+    if (!txTeacherSnap.exists) {
+      throw new HttpsError(
+        'permission-denied',
+        'No tiene autorización para confirmar pagos de abonos.'
+      );
+    }
+    const txTeacherData = txTeacherSnap.data() || {};
+    if (txTeacherData.role !== 'teacher' || !isUserAccountActive(txTeacherData)) {
+      throw new HttpsError(
+        'permission-denied',
+        'Solo un profesor activo puede confirmar pagos de abonos.'
+      );
+    }
+
     const bookingSnap = await transaction.get(bookingRef);
     let bookingData: any = null;
 
@@ -757,16 +879,16 @@ export async function confirmMonthlyBookingPaymentTransaction(
       bookingData = bookingSnap.data()!;
     } else if (linkedLessonsSnap && !linkedLessonsSnap.empty) {
       // Reconstruir bookingData desde lecciones si el documento en monthlyBookings aún no existía
-      const firstLesson = linkedLessonsSnap.docs[0].data();
-      if (firstLesson.teacherId !== authenticatedTeacherId) {
+      if (linkedLessonsSnap.docs.some((d) => d.data()?.teacherId !== sanitizedTeacherId)) {
         throw new HttpsError(
           'permission-denied',
           'No tiene autorización para confirmar pagos de este abono.'
         );
       }
+      const firstLesson = linkedLessonsSnap.docs[0].data();
       bookingData = {
-        id: bookingId,
-        teacherId: authenticatedTeacherId,
+        id: sanitizedBookingId,
+        teacherId: sanitizedTeacherId,
         studentId: firstLesson.studentId || '',
         studentName: firstLesson.studentName || 'Alumno',
         studentEmail: firstLesson.studentEmail || '',
@@ -792,10 +914,13 @@ export async function confirmMonthlyBookingPaymentTransaction(
         totalLessons: linkedLessonsSnap.size,
       };
     } else {
-      throw new HttpsError('not-found', 'El abono mensual indicado no existe.');
+      throw new HttpsError(
+        'permission-denied',
+        'No tiene autorización para confirmar pagos de este abono.'
+      );
     }
 
-    if (bookingData.teacherId !== authenticatedTeacherId) {
+    if (bookingData.teacherId !== sanitizedTeacherId) {
       throw new HttpsError(
         'permission-denied',
         'No tiene autorización para confirmar pagos de este abono.'
@@ -805,7 +930,7 @@ export async function confirmMonthlyBookingPaymentTransaction(
     if (bookingData.status === 'confirmed') {
       return {
         success: true,
-        bookingId,
+        bookingId: sanitizedBookingId,
         status: 'confirmed',
         totalLessons: bookingData.totalLessons || 0,
         confirmedLessonsCount: (bookingData.lessonIds || []).length,
@@ -824,17 +949,13 @@ export async function confirmMonthlyBookingPaymentTransaction(
       );
     }
 
-    // Verificar si ya transcurrieron las 24 horas
-    if (bookingData.expiresAt) {
-      const expMs = bookingData.expiresAt.toDate
-        ? bookingData.expiresAt.toDate().getTime()
-        : new Date(bookingData.expiresAt).getTime();
-      if (!isNaN(expMs) && expMs <= nowServer.getTime()) {
-        throw new HttpsError(
-          'failed-precondition',
-          'El plazo de retención de 24 horas ha vencido. El abono se encuentra expirado y los horarios han sido liberados.'
-        );
-      }
+    // Re-verificar plazo de 24 horas en el momento exacto de la transacción
+    const { now: txNowServer } = getBuenosAiresNow();
+    if (isBookingExpiredAt(bookingData, Math.max(nowServer.getTime(), txNowServer.getTime()))) {
+      throw new HttpsError(
+        'failed-precondition',
+        'El plazo de retención de 24 horas ha vencido. El abono se encuentra expirado y los horarios han sido liberados.'
+      );
     }
 
     const occurrences = Array.isArray(bookingData.occurrences) ? bookingData.occurrences : [];
@@ -846,7 +967,7 @@ export async function confirmMonthlyBookingPaymentTransaction(
       { ref: admin.firestore.DocumentReference; intervals: DailyIntervalSlot[] }
     > = {};
     for (const dStr of uniqueDates) {
-      const schedRef = db.doc(`teacherDailySchedule/${authenticatedTeacherId}_${dStr}`);
+      const schedRef = db.doc(`teacherDailySchedule/${sanitizedTeacherId}_${dStr}`);
       const schedSnap = await transaction.get(schedRef);
       schedDocs[dStr] = {
         ref: schedRef,
@@ -884,7 +1005,7 @@ export async function confirmMonthlyBookingPaymentTransaction(
     for (const dStr of uniqueDates) {
       const sched = schedDocs[dStr];
       const updated = sched.intervals.map((slot) => {
-        if (slot.bookingId === bookingId) {
+        if (slot.bookingId === sanitizedBookingId) {
           return {
             ...slot,
             status: 'confirmed' as const,
@@ -905,7 +1026,7 @@ export async function confirmMonthlyBookingPaymentTransaction(
 
     for (const occ of occurrences) {
       if (occ.date && occ.startTime) {
-        const lockKey = generateSlotLockKey(authenticatedTeacherId, occ.date, occ.startTime);
+        const lockKey = generateSlotLockKey(sanitizedTeacherId, occ.date, occ.startTime);
         const lockRef = db.doc(`teacherSlotLocks/${lockKey}`);
         transaction.set(
           lockRef,
@@ -920,7 +1041,7 @@ export async function confirmMonthlyBookingPaymentTransaction(
 
     return {
       success: true,
-      bookingId,
+      bookingId: sanitizedBookingId,
       status: 'confirmed',
       totalLessons: bookingData.totalLessons || occurrences.length,
       confirmedLessonsCount: lessonIds.length,
@@ -1569,7 +1690,8 @@ export async function getTeacherPublicAvailabilityHelper(
  */
 export async function expireSingleBookingDocument(
   db: admin.firestore.Firestore,
-  bookingId: string
+  bookingId: string,
+  guard?: ExpireSingleBookingGuardOptions
 ): Promise<{ success: boolean; reason?: string; bookingId: string }> {
   const sanitizedBookingId = bookingId.trim();
   const bookingRef = db.doc(`monthlyBookings/${sanitizedBookingId}`);
@@ -1581,16 +1703,63 @@ export async function expireSingleBookingDocument(
     .get();
 
   return await db.runTransaction(async (transaction) => {
+    // Si la invocación proviene de un usuario cliente (SEC-04 / SEC-06), re-verificar
+    // cuenta activa, rol y pertenencia atómicamente dentro de la transacción
+    if (guard) {
+      const callerSnap = await transaction.get(db.doc(`users/${guard.expectedOwnerUid}`));
+      if (!callerSnap.exists) {
+        throw new HttpsError(
+          'permission-denied',
+          'No tiene autorización para operar sobre la reserva indicada.'
+        );
+      }
+      const callerData = callerSnap.data() || {};
+      if (callerData.role !== guard.expectedOwnerRole || !isUserAccountActive(callerData)) {
+        throw new HttpsError(
+          'permission-denied',
+          'No tiene autorización para operar sobre la reserva indicada.'
+        );
+      }
+    }
+
     const bookingSnap = await transaction.get(bookingRef);
+    if (guard) {
+      if (!bookingSnap.exists) {
+        throw new HttpsError(
+          'permission-denied',
+          'No tiene autorización para operar sobre la reserva indicada.'
+        );
+      }
+      const guardedData = bookingSnap.data()!;
+      const isOwner =
+        guard.expectedOwnerRole === 'teacher'
+          ? guardedData.teacherId === guard.expectedOwnerUid
+          : guardedData.studentId === guard.expectedOwnerUid;
+      if (!isOwner) {
+        throw new HttpsError(
+          'permission-denied',
+          'No tiene autorización para operar sobre la reserva indicada.'
+        );
+      }
+    }
+
     if (!bookingSnap.exists && linkedLessonsSnap.empty) {
       return { success: false, reason: 'not_found', bookingId: sanitizedBookingId };
     }
 
     const bookingData = bookingSnap.exists ? bookingSnap.data()! : null;
 
-    // Regla de seguridad crítica: NUNCA expirar un abono ya confirmado
+    // Regla de seguridad crítica: NUNCA expirar un abono ya confirmado ni cancelado
     if (bookingData?.status === 'confirmed') {
       return { success: false, reason: 'already_confirmed', bookingId: sanitizedBookingId };
+    }
+    if (bookingData?.status === 'cancelled') {
+      return { success: false, reason: 'already_cancelled', bookingId: sanitizedBookingId };
+    }
+
+    // Re-verificación transaccional de vencimiento cuando aplica guard de cliente
+    if (guard && !isBookingExpiredAt(bookingData, guard.requireExpiredAtMs)) {
+      return { success: false, reason: 'not_expired', bookingId: sanitizedBookingId };
     }
 
     const teacherId = bookingData?.teacherId || (linkedLessonsSnap.docs[0]?.data()?.teacherId ?? '');
@@ -1788,6 +1957,124 @@ export async function expireMonthlyBookingsBatch(
     expiredCount: expiredBookingIds.length,
     expiredBookingIds,
     message: `Proceso de expiración completado. ${expiredBookingIds.length} abono(s) expirado(s) y horarios liberados.`,
+  };
+}
+
+/**
+ * Expiración individual autorizada bajo demanda desde cliente (SEC-04).
+ *
+ * Garantías de seguridad:
+ * - Exige usuario autenticado con perfil existente, status activo y rol 'teacher' o 'student'.
+ * - Exige bookingId obligatorio y válido (prohíbe escaneos masivos desde cliente).
+ * - Verifica que el llamador sea el profesor o alumno titular de la reserva antes de cualquier mutación.
+ * - Devuelve exactamente el mismo error 'permission-denied' para reservas inexistentes o ajenas
+ *   (sin oráculo de existencia ni exposición de estados o identificadores ajenos).
+ * - Re-verifica cuenta, pertenencia, estado y vencimiento atómicamente dentro de la transacción.
+ */
+export async function expireSinglePendingMonthlyBookingForUser(
+  db: admin.firestore.Firestore,
+  authenticatedUid: string,
+  payload: ExpireMonthlyBookingsPayload
+): Promise<ExpireMonthlyBookingsResponse> {
+  // 1. Validación de autenticación y bookingId obligatorio
+  if (!isSafeDocumentId(authenticatedUid)) {
+    throw new HttpsError(
+      'unauthenticated',
+      'Debe iniciar sesión en MusicKids para ejecutar esta operación.'
+    );
+  }
+  const sanitizedUid = authenticatedUid.trim();
+
+  if (!payload || typeof payload !== 'object' || !isSafeDocumentId(payload.bookingId)) {
+    throw new HttpsError(
+      'invalid-argument',
+      'El identificador de la reserva mensual es obligatorio y debe ser válido.'
+    );
+  }
+  const sanitizedBookingId = payload.bookingId.trim();
+
+  // 2. Verificar existencia de perfil, cuenta activa y rol permitido ('teacher' | 'student')
+  const callerSnap = await db.doc(`users/${sanitizedUid}`).get();
+  if (!callerSnap.exists) {
+    throw new HttpsError(
+      'permission-denied',
+      'No tiene autorización para ejecutar esta operación.'
+    );
+  }
+  const callerData = callerSnap.data() || {};
+  const callerRole = callerData.role;
+  if (
+    (callerRole !== 'teacher' && callerRole !== 'student') ||
+    !isUserAccountActive(callerData)
+  ) {
+    throw new HttpsError(
+      'permission-denied',
+      'Solo profesores o alumnos activos pueden solicitar la expiración de una reserva.'
+    );
+  }
+
+  // 3. Verificar existencia y titularidad antes de revelar estado o ejecutar mutaciones
+  const bookingSnap = await db.doc(`monthlyBookings/${sanitizedBookingId}`).get();
+  if (!bookingSnap.exists) {
+    throw new HttpsError(
+      'permission-denied',
+      'No tiene autorización para operar sobre la reserva indicada.'
+    );
+  }
+
+  const bookingData = bookingSnap.data() || {};
+  const isOwner =
+    (callerRole === 'teacher' && bookingData.teacherId === sanitizedUid) ||
+    (callerRole === 'student' && bookingData.studentId === sanitizedUid);
+
+  if (!isOwner) {
+    throw new HttpsError(
+      'permission-denied',
+      'No tiene autorización para operar sobre la reserva indicada.'
+    );
+  }
+
+  // 4. Preservar reservas confirmadas, canceladas o pendientes todavía vigentes sin mutaciones
+  if (bookingData.status === 'confirmed' || bookingData.status === 'cancelled') {
+    return {
+      success: true,
+      totalChecked: 1,
+      expiredCount: 0,
+      expiredBookingIds: [],
+      message: 'La reserva no requiere expiración.',
+    };
+  }
+
+  const { now: nowServer } = getBuenosAiresNow();
+  const nowMs = nowServer.getTime();
+
+  if (!isBookingExpiredAt(bookingData, nowMs)) {
+    return {
+      success: true,
+      totalChecked: 1,
+      expiredCount: 0,
+      expiredBookingIds: [],
+      message: 'La reserva todavía se encuentra dentro del plazo vigente.',
+    };
+  }
+
+  // 5. Ejecutar expiración atómica con re-verificación transaccional
+  const res = await expireSingleBookingDocument(db, sanitizedBookingId, {
+    expectedOwnerUid: sanitizedUid,
+    expectedOwnerRole: callerRole,
+    requireExpiredAtMs: nowMs,
+  });
+
+  const expiredBookingIds = res.success ? [sanitizedBookingId] : [];
+  return {
+    success: true,
+    totalChecked: 1,
+    expiredCount: expiredBookingIds.length,
+    expiredBookingIds,
+    message:
+      expiredBookingIds.length > 0
+        ? 'La reserva vencida fue expirada y los horarios han sido liberados.'
+        : 'La reserva no requiere expiración.',
   };
 }
 

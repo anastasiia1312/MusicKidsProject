@@ -36,6 +36,7 @@ import {
   confirmMonthlyBookingPaymentTransaction,
   getTeacherPublicAvailabilityHelper,
   expireMonthlyBookingsBatch,
+  expireSinglePendingMonthlyBookingForUser,
   provisionMonthlyBookingMeetService,
   getPendingBookingBankDetailsService,
 } from './monthlyBookingService';
@@ -203,8 +204,11 @@ export const confirmMonthlyBookingPayment = onCall(
       if (err instanceof HttpsError) {
         throw err;
       }
-      console.error('Error al procesar confirmMonthlyBookingPayment:', err);
-      throw new HttpsError('internal', err?.message || 'Error interno al confirmar el abono.');
+      console.error('Error interno al procesar confirmMonthlyBookingPayment:', err);
+      throw new HttpsError(
+        'internal',
+        'No se pudo confirmar el pago del abono en este momento.'
+      );
     }
   }
 );
@@ -266,8 +270,8 @@ export const expirePendingMonthlyBookingsScheduled = onSchedule(
 );
 
 /**
- * Cloud Function v2 Callable: Expiración manual/bajo demanda de abonos mensuales
- * Permite ejecutar la expiración inmediata de un abono vencido específico o de todos los pendientes.
+ * Cloud Function v2 Callable: Expiración individual bajo demanda de un abono mensual vencido (SEC-04)
+ * Requiere usuario activo titular (profesor o alumno) y bookingId obligatorio.
  */
 export const expirePendingMonthlyBookingsCallable = onCall(
   {
@@ -278,16 +282,29 @@ export const expirePendingMonthlyBookingsCallable = onCall(
     if (!request.auth || !request.auth.uid) {
       throw new HttpsError(
         'unauthenticated',
-        'Debe estar autenticado en MusicKids para ejecutar este servicio.'
+        'Debe iniciar sesión en MusicKids para ejecutar esta operación.'
       );
     }
 
-    const data = (request.data || {}) as ExpireMonthlyBookingsPayload;
+    const data = request.data as ExpireMonthlyBookingsPayload;
+    if (!data || typeof data !== 'object') {
+      throw new HttpsError(
+        'invalid-argument',
+        'El identificador de la reserva mensual es obligatorio.'
+      );
+    }
+
     try {
-      return await expireMonthlyBookingsBatch(db, data.bookingId);
+      return await expireSinglePendingMonthlyBookingForUser(db, request.auth.uid, data);
     } catch (err: any) {
-      console.error('Error al ejecutar expirePendingMonthlyBookingsCallable:', err);
-      throw new HttpsError('internal', err?.message || 'Error al procesar la expiración del abono.');
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      console.error('Error interno al ejecutar expirePendingMonthlyBookingsCallable:', err);
+      throw new HttpsError(
+        'internal',
+        'No se pudo procesar la expiración de la reserva en este momento.'
+      );
     }
   }
 );
