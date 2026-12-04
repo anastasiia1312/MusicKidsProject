@@ -4,11 +4,13 @@
  * IMPORTANTE: Este script es un simulador autocontenido en memoria para validación lógica rápida.
  * NO ejecuta el motor real de evaluación de Firestore Security Rules ni sustituye a Firebase Emulator Suite.
  *
- * Actualizado en Etapa 5:
- * - Se eliminaron las estructuras y métodos obsoletos de `teacherAvailability`.
- * - Se conservan las pruebas vigentes de usuarios, roles, escalada de privilegios, Google Auth y `lessons`.
- * - Se agregan pruebas de denegación por defecto (Client SDK) sobre la colección retirada `teacherAvailability`
- *   para todos los perfiles y operaciones (get, list, create, update, delete).
+ * Actualizado en Etapa 3.1 (SEC-02):
+ * - Se prohíben todas las escrituras directas desde cliente en `lessons/{lessonId}` (`allow create, update, delete: if false;`).
+ * - Se agregan verificaciones (simulador local + inspección estática de `firestore.rules`) para confirmar:
+ *   * Bloqueo de create/update/delete en `lessons` para profesor titular, profesor ajeno, alumno, admin y desactivado.
+ *   * Preservación de lectura en `lessons/{lessonId}` para profesor y alumno asignados activos.
+ *   * Preservación de lectura/escritura en `lessons/{lessonId}/whiteboard/{docId}` para profesor y alumno asignados activos.
+ * - Se conservan las pruebas vigentes de usuarios, roles, escalada de privilegios, Google Auth y denegación de `teacherAvailability`.
  */
 
 import * as fs from 'fs';
@@ -168,12 +170,83 @@ class FirestoreRulesSimulator {
     return lessonData.teacherId === auth!.uid || lessonData.studentId === auth!.uid;
   }
 
-  public canCreateLesson(auth: RequestAuth | null, incomingData: any): boolean {
+  public canCreateLesson(_auth: RequestAuth | null, _incomingData: any): boolean {
+    return false; // allow create, update, delete: if false; (SEC-02)
+  }
+
+  public canUpdateLesson(_auth: RequestAuth | null, _existingData: any, _incomingData: any): boolean {
+    return false; // allow create, update, delete: if false; (SEC-02)
+  }
+
+  public canDeleteLesson(_auth: RequestAuth | null, _existingData: any): boolean {
+    return false; // allow create, update, delete: if false; (SEC-02)
+  }
+
+  // Reglas de lessons/{lessonId}/whiteboard/{docId}
+  public canReadWhiteboard(auth: RequestAuth | null, lessonId: string): boolean {
     if (!this.isActiveUser(auth)) return false;
-    if (incomingData.teacherId !== auth!.uid) return false;
-    const current = this.currentUserData(auth);
-    if ((current.role ?? '') !== 'teacher') return false;
-    return ['scheduled', 'in_progress', 'completed', 'cancelled'].includes(incomingData.status);
+    const lesson = this.state.lessons[lessonId];
+    if (!lesson) return false;
+    return lesson.teacherId === auth!.uid || lesson.studentId === auth!.uid;
+  }
+
+  public canWriteWhiteboard(auth: RequestAuth | null, lessonId: string): boolean {
+    return this.canReadWhiteboard(auth, lessonId);
+  }
+
+  // Verificación estática del bloque match /lessons/{lessonId} en firestore.rules
+  public inspectLessonsRuleBlock(): {
+    found: boolean;
+    hasReadRule: boolean;
+    hasDenyAllWritesRule: boolean;
+    hasPermissiveLessonWriteRule: boolean;
+    hasWhiteboardSubcollectionRule: boolean;
+  } {
+    const startIdx = this.rulesSource.indexOf('match /lessons/{lessonId}');
+    if (startIdx === -1) {
+      return {
+        found: false,
+        hasReadRule: false,
+        hasDenyAllWritesRule: false,
+        hasPermissiveLessonWriteRule: false,
+        hasWhiteboardSubcollectionRule: false,
+      };
+    }
+
+    const nextTopMatchIdx = this.rulesSource.indexOf('match /teacherRecurringSlots/{slotId}', startIdx);
+    const lessonsBlock =
+      nextTopMatchIdx !== -1
+        ? this.rulesSource.slice(startIdx, nextTopMatchIdx)
+        : this.rulesSource.slice(startIdx);
+
+    const whiteboardIdx = lessonsBlock.indexOf('match /whiteboard/{docId}');
+    const lessonDocRulesOnly =
+      whiteboardIdx !== -1 ? lessonsBlock.slice(0, whiteboardIdx) : lessonsBlock;
+    const whiteboardBlock = whiteboardIdx !== -1 ? lessonsBlock.slice(whiteboardIdx) : '';
+
+    const hasReadRule = /allow\s+read:\s+if\s+isActiveUser\(\)\s*&&/.test(lessonDocRulesOnly);
+    const hasDenyAllWritesRule = /allow\s+create,\s*update,\s*delete:\s*if\s+false;/.test(lessonDocRulesOnly);
+    const hasPermissiveLessonWriteRule =
+      /allow\s+(?:write|create|update|delete)(?:\s*,\s*(?:write|create|update|delete))*:\s*if\s+(?!false\s*;)/.test(
+        lessonDocRulesOnly
+      );
+    const hasWhiteboardSubcollectionRule =
+      /match\s+\/whiteboard\/\{docId\}/.test(whiteboardBlock) &&
+      /allow\s+read,\s*write:\s*if\s+isActiveUser\(\)\s*&&/.test(whiteboardBlock) &&
+      /get\(\/databases\/\$\(database\)\/documents\/lessons\/\$\(lessonId\)\)\.data\.teacherId\s*==\s*request\.auth\.uid/.test(
+        whiteboardBlock
+      ) &&
+      /get\(\/databases\/\$\(database\)\/documents\/lessons\/\$\(lessonId\)\)\.data\.studentId\s*==\s*request\.auth\.uid/.test(
+        whiteboardBlock
+      );
+
+    return {
+      found: true,
+      hasReadRule,
+      hasDenyAllWritesRule,
+      hasPermissiveLessonWriteRule,
+      hasWhiteboardSubcollectionRule,
+    };
   }
 }
 
@@ -309,9 +382,126 @@ for (const actor of denialActors) {
   assertTest(actor.label, allDenied, `Operaciones Client SDK -> ${summary}`);
 }
 
+// --- PRUEBAS NUEVAS (ETAPA 3.1 / SEC-02): PROTECCIÓN DE lessons/{lessonId} Y PRESERVACIÓN DE whiteboard ---
+
+const lessonsRuleInspection = simulator.inspectLessonsRuleBlock();
+assertTest(
+  '16. [Inspección estática firestore.rules] lessons/{lessonId} prohíbe create, update y delete',
+  lessonsRuleInspection.found &&
+    lessonsRuleInspection.hasDenyAllWritesRule &&
+    !lessonsRuleInspection.hasPermissiveLessonWriteRule,
+  'Bloque match /lessons/{lessonId} declara allow create, update, delete: if false; sin reglas permisivas de escritura'
+);
+
+assertTest(
+  '17. [Inspección estática firestore.rules] lessons/{lessonId} conserva lectura y subcolección whiteboard',
+  lessonsRuleInspection.hasReadRule && lessonsRuleInspection.hasWhiteboardSubcollectionRule,
+  'Se mantienen intactos allow read en lessons/{lessonId} y allow read, write en match /whiteboard/{docId}'
+);
+
+const sampleNewLessonPayload = {
+  id: 'lesson-new',
+  teacherId: 'teacher-1',
+  studentId: 'student-1',
+  status: 'scheduled',
+  duration: 45,
+};
+const existingLesson = mockState.lessons['lesson-1'];
+
+const lessonWriteActors: { label: string; auth: RequestAuth | null; payloadTeacherId: string }[] = [
+  {
+    label: '18. [Mock] Profesor titular no puede crear, modificar ni eliminar lessons directamente',
+    auth: { uid: 'teacher-1' },
+    payloadTeacherId: 'teacher-1',
+  },
+  {
+    label: '19. [Mock] Profesor no titular no puede crear, modificar ni eliminar lessons directamente',
+    auth: { uid: 'teacher-2' },
+    payloadTeacherId: 'teacher-2',
+  },
+  {
+    label: '20. [Mock] Alumno asignado no puede crear, modificar ni eliminar lessons directamente',
+    auth: { uid: 'student-1' },
+    payloadTeacherId: 'teacher-1',
+  },
+  {
+    label: '21. [Mock] Administrador (Client SDK) no puede crear, modificar ni eliminar lessons directamente',
+    auth: { uid: 'admin-1' },
+    payloadTeacherId: 'teacher-1',
+  },
+  {
+    label: '22. [Mock] Usuario desactivado y anónimo no pueden escribir en lessons',
+    auth: { uid: 'disabled-student' },
+    payloadTeacherId: 'teacher-1',
+  },
+];
+
+for (const actor of lessonWriteActors) {
+  const canCreate = simulator.canCreateLesson(actor.auth, {
+    ...sampleNewLessonPayload,
+    teacherId: actor.payloadTeacherId,
+  });
+  const canUpdate = simulator.canUpdateLesson(actor.auth, existingLesson, {
+    ...existingLesson,
+    status: 'completed',
+  });
+  const canDelete = simulator.canDeleteLesson(actor.auth, existingLesson);
+
+  const anonBlocked =
+    actor.auth?.uid === 'disabled-student'
+      ? !simulator.canCreateLesson(null, sampleNewLessonPayload) &&
+        !simulator.canUpdateLesson(null, existingLesson, { ...existingLesson, status: 'cancelled' }) &&
+        !simulator.canDeleteLesson(null, existingLesson)
+      : true;
+
+  assertTest(
+    actor.label,
+    canCreate === false && canUpdate === false && canDelete === false && anonBlocked,
+    `create:${canCreate ? 'ALLOW' : 'DENY'}, update:${canUpdate ? 'ALLOW' : 'DENY'}, delete:${canDelete ? 'ALLOW' : 'DENY'}`
+  );
+}
+
+// Verificación de permisos de lectura existentes en lessons/{lessonId}
+const teacherCanReadOwnLesson = simulator.canReadLesson({ uid: 'teacher-1' }, existingLesson);
+const studentCanReadAssignedLesson = simulator.canReadLesson({ uid: 'student-1' }, existingLesson);
+const otherTeacherCannotReadLesson = !simulator.canReadLesson({ uid: 'teacher-2' }, existingLesson);
+const adminCannotReadLessonDirectly = !simulator.canReadLesson({ uid: 'admin-1' }, existingLesson);
+const anonCannotReadLesson = !simulator.canReadLesson(null, existingLesson);
+assertTest(
+  '23. [Mock] Permisos de lectura existentes en lessons/{lessonId} se mantienen intactos',
+  teacherCanReadOwnLesson &&
+    studentCanReadAssignedLesson &&
+    otherTeacherCannotReadLesson &&
+    adminCannotReadLessonDirectly &&
+    anonCannotReadLesson,
+  'Profesor y alumno asignados activos leen; profesor ajeno, admin y anónimo siguen denegados'
+);
+
+// Verificación de permisos de la subcolección lessons/{lessonId}/whiteboard/{docId}
+const teacherCanUseWhiteboard =
+  simulator.canReadWhiteboard({ uid: 'teacher-1' }, 'lesson-1') &&
+  simulator.canWriteWhiteboard({ uid: 'teacher-1' }, 'lesson-1');
+const studentCanUseWhiteboard =
+  simulator.canReadWhiteboard({ uid: 'student-1' }, 'lesson-1') &&
+  simulator.canWriteWhiteboard({ uid: 'student-1' }, 'lesson-1');
+const thirdPartyCannotUseWhiteboard =
+  !simulator.canReadWhiteboard({ uid: 'teacher-2' }, 'lesson-1') &&
+  !simulator.canWriteWhiteboard({ uid: 'teacher-2' }, 'lesson-1') &&
+  !simulator.canWriteWhiteboard({ uid: 'admin-1' }, 'lesson-1') &&
+  !simulator.canWriteWhiteboard({ uid: 'disabled-student' }, 'lesson-1') &&
+  !simulator.canWriteWhiteboard(null, 'lesson-1') &&
+  !simulator.canWriteWhiteboard({ uid: 'teacher-1' }, 'lesson-inexistente');
+
+assertTest(
+  '24. [Mock] Permisos de la subcolección whiteboard permanecen intactos',
+  teacherCanUseWhiteboard && studentCanUseWhiteboard && thirdPartyCannotUseWhiteboard,
+  'Profesor y alumno asignados activos mantienen read/write en whiteboard; terceros y clases inexistentes denegados'
+);
+
 // Imprimir reporte de resultados
 console.log('\n================ RESULTADOS DE SIMULACIÓN LOCAL DE REGLAS ================');
-console.log('(Nota: simulador JavaScript local; no sustituye al motor real de Firebase Emulator Suite)\n');
+console.log('(Nota: pruebas con mocks en memoria + inspección estática de firestore.rules;');
+console.log(' NO ejecutan el motor real de Security Rules ni sustituyen a Firebase Emulator Suite)\n');
 let allPassed = true;
 for (const r of results) {
   const symbol = r.passed ? '✓ PASÓ' : '✗ FALLÓ';

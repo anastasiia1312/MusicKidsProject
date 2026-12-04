@@ -187,21 +187,9 @@ service cloud.firestore {
         resource.data.studentId == request.auth.uid
       );
       
-      // Permitir crear clases:
-      // Exclusivamente el profesor activo asignándose como teacherId para clases manuales (Subbloque 6B.3.3.3).
-      // Las clases de abonos mensuales se crean de forma atómica y segura desde el backend con Firebase Admin SDK.
-      allow create: if isActiveUser() && (
-        request.resource.data.teacherId == request.auth.uid &&
-        currentUserData().get('role', '') == 'teacher' &&
-        request.resource.data.status in ['scheduled', 'in_progress', 'completed', 'cancelled']
-      );
-                    
-      // Solo el profesor creador activo puede actualizar o eliminar la clase
-      allow update: if isActiveUser() 
-                    && resource.data.teacherId == request.auth.uid
-                    && request.resource.data.teacherId == request.auth.uid;
-                    
-      allow delete: if isActiveUser() && resource.data.teacherId == request.auth.uid;
+      // Toda creación, modificación o eliminación de clases se realiza exclusivamente
+      // desde el backend mediante Cloud Functions con Firebase Admin SDK (SEC-02).
+      allow create, update, delete: if false;
 
       // Subcolección whiteboard de la clase: acceso exclusivo para el profesor y alumno activos asignados
       match /whiteboard/{docId} {
