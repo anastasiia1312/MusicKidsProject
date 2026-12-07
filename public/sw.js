@@ -11,7 +11,8 @@
  * - Sin Background Sync, sin Push Notifications y sin almacenamiento local de datos personales.
  */
 
-const CACHE_NAME = 'musickids-public-static-v1';
+const CACHE_PREFIX = 'musickids-public-static-';
+const CACHE_NAME = `${CACHE_PREFIX}v1`;
 const OFFLINE_FALLBACK_URL = '/offline.html';
 
 const PUBLIC_STATIC_ALLOWLIST = new Set([
@@ -67,7 +68,7 @@ self.addEventListener('activate', (event) => {
       .then((cacheNames) =>
         Promise.all(
           cacheNames
-            .filter((name) => name !== CACHE_NAME)
+            .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
             .map((obsoleteName) => caches.delete(obsoleteName))
         )
       )
