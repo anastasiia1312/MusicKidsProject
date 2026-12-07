@@ -95,7 +95,6 @@ export interface DisplayCalendarSlot {
   bookedLesson?: Lesson;
   bookedLessonTitle?: string;
   bookedStudentName?: string;
-  bookedStudentEmail?: string;
   blockedReason?: string;
   exceptionId?: string;
 }
@@ -804,7 +803,6 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
           bookedLesson: overlappingLesson,
           bookedLessonTitle: overlappingLesson.title,
           bookedStudentName: overlappingLesson.studentName,
-          bookedStudentEmail: overlappingLesson.studentEmail,
         });
         return;
       }
@@ -1709,7 +1707,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
                     <div>
                       <span className="font-bold text-slate-900 block">{lesson.title}</span>
                       <span className="text-slate-500 block">
-                        Alumno: <strong>{lesson.studentName || 'Alumno'}</strong> {lesson.studentEmail && `(${lesson.studentEmail})`}
+                        Alumno: <strong>{lesson.studentName || 'Alumno'}</strong>
                       </span>
                     </div>
                     <div className="text-right shrink-0">

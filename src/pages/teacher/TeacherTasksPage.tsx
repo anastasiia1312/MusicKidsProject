@@ -39,7 +39,7 @@ import {
   validateAttachmentFile,
 } from '../../services/taskService';
 import type { Task, TaskAttachment } from '../../types/task';
-import type { UserProfile } from '../../types/auth';
+import type { TeacherLinkedStudent } from '../../services/userDirectoryService';
 
 interface TeacherTasksPageProps {
   onNavigate: (path: string) => void;
@@ -50,7 +50,8 @@ export const TeacherTasksPage: React.FC<TeacherTasksPageProps> = ({ onNavigate }
 
   // Estados de datos
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [students, setStudents] = useState<UserProfile[]>([]);
+  const [activeStudents, setActiveStudents] = useState<TeacherLinkedStudent[]>([]);
+  const [historicalStudents, setHistoricalStudents] = useState<TeacherLinkedStudent[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
   const [loadingStudents, setLoadingStudents] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -103,27 +104,28 @@ export const TeacherTasksPage: React.FC<TeacherTasksPageProps> = ({ onNavigate }
     }
   };
 
-  // Carga inicial de tareas y lista de alumnos vinculados
+  // Carga inicial de tareas y directorio de alumnos vinculados (activos e históricos)
   const loadData = async () => {
     if (!user?.uid) return;
     setLoadingTasks(true);
     setErrorMessage(null);
 
     try {
-      const [teacherTasks, studentList] = await Promise.all([
+      const [teacherTasks, directory] = await Promise.all([
         getTeacherTasks(user.uid).catch((err) => {
           console.warn('Aviso al recuperar tareas del profesor:', err);
           return [] as Task[];
         }),
         getTeacherLinkedStudents(user.uid).catch((err) => {
           console.warn('Aviso al recuperar alumnos vinculados:', err);
-          return [] as UserProfile[];
+          return { activeStudents: [], historicalStudents: [] };
         }),
       ]);
       setTasks(teacherTasks);
-      setStudents(studentList);
-      if (studentList.length > 0 && !modalStudentId) {
-        setModalStudentId(studentList[0].uid);
+      setActiveStudents(directory.activeStudents);
+      setHistoricalStudents(directory.historicalStudents);
+      if (directory.activeStudents.length > 0 && !modalStudentId) {
+        setModalStudentId(directory.activeStudents[0].uid);
       }
     } catch (err: any) {
       console.error('Error al cargar tareas o alumnos:', err);
@@ -138,6 +140,39 @@ export const TeacherTasksPage: React.FC<TeacherTasksPageProps> = ({ onNavigate }
     loadData();
   }, [user?.uid]);
 
+  // Alumnos visibles en el filtro superior (activos + históricos + nombres ya guardados en tareas)
+  const filterStudents = useMemo(() => {
+    const byUid = new Map<string, TeacherLinkedStudent>();
+    for (const st of [...activeStudents, ...historicalStudents]) {
+      if (st.uid) byUid.set(st.uid, { uid: st.uid, name: st.name || 'Alumno' });
+    }
+    for (const t of tasks) {
+      if (t.studentId && !byUid.has(t.studentId)) {
+        byUid.set(t.studentId, { uid: t.studentId, name: t.studentName || 'Alumno' });
+      }
+    }
+    return Array.from(byUid.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })
+    );
+  }, [activeStudents, historicalStudents, tasks]);
+
+  // Opciones del selector del modal: solo activos al crear; incluye el alumno original (deshabilitado) al editar historial
+  const modalStudentOptions = useMemo(() => {
+    if (!editingTaskId) {
+      return activeStudents;
+    }
+    if (activeStudents.some((st) => st.uid === modalStudentId)) {
+      return activeStudents;
+    }
+    const existingTask = tasks.find((t) => t.id === editingTaskId);
+    const historicalMatch = historicalStudents.find((st) => st.uid === modalStudentId);
+    const fallbackName =
+      existingTask?.studentName || historicalMatch?.name || 'Alumno';
+    return modalStudentId
+      ? [{ uid: modalStudentId, name: fallbackName }, ...activeStudents]
+      : activeStudents;
+  }, [editingTaskId, modalStudentId, activeStudents, historicalStudents, tasks]);
+
   // Abrir modal en modo "Nueva tarea"
   const handleOpenCreateModal = () => {
     const newId = doc(collection(db, 'tasks')).id;
@@ -145,7 +180,7 @@ export const TeacherTasksPage: React.FC<TeacherTasksPageProps> = ({ onNavigate }
     setModalTaskId(newId);
     setModalTitle('');
     setModalDescription('');
-    setModalStudentId(students.length > 0 ? students[0].uid : '');
+    setModalStudentId(activeStudents.length > 0 ? activeStudents[0].uid : '');
     setModalAttachments([]);
     setPendingFiles([]);
     setModalError(null);
@@ -519,9 +554,9 @@ export const TeacherTasksPage: React.FC<TeacherTasksPageProps> = ({ onNavigate }
               className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00537A]"
             >
               <option value="all">Todos los alumnos ({tasks.length})</option>
-              {students.map((st) => (
+              {filterStudents.map((st) => (
                 <option key={st.uid} value={st.uid}>
-                  {st.name || st.email}
+                  {st.name || 'Alumno'}
                 </option>
               ))}
             </select>
@@ -710,23 +745,29 @@ export const TeacherTasksPage: React.FC<TeacherTasksPageProps> = ({ onNavigate }
                 <label htmlFor="task-student-select" className="block text-xs font-bold text-slate-700 mb-1.5">
                   Alumno asignado <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  id="task-student-select"
-                  value={modalStudentId}
-                  onChange={(e) => setModalStudentId(e.target.value)}
-                  disabled={Boolean(editingTaskId)}
-                  required
-                  className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00537A] focus:bg-white transition-all ${
-                    editingTaskId ? 'opacity-70 cursor-not-allowed bg-slate-100' : ''
-                  }`}
-                >
-                  <option value="" disabled>-- Seleccioná un alumno --</option>
-                  {students.map((st) => (
-                    <option key={st.uid} value={st.uid}>
-                      {st.name} ({st.email})
-                    </option>
-                  ))}
-                </select>
+                {!editingTaskId && !loadingStudents && activeStudents.length === 0 ? (
+                  <div className="w-full bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs sm:text-sm font-medium text-amber-800">
+                    Todavía no tenés alumnos vinculados con un abono mensual confirmado. Cuando un alumno confirme un abono con vos, aparecerá aquí para asignarle tareas.
+                  </div>
+                ) : (
+                  <select
+                    id="task-student-select"
+                    value={modalStudentId}
+                    onChange={(e) => setModalStudentId(e.target.value)}
+                    disabled={Boolean(editingTaskId) || loadingStudents}
+                    required
+                    className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00537A] focus:bg-white transition-all ${
+                      editingTaskId ? 'opacity-70 cursor-not-allowed bg-slate-100' : ''
+                    }`}
+                  >
+                    <option value="" disabled>-- Seleccioná un alumno --</option>
+                    {modalStudentOptions.map((st) => (
+                      <option key={st.uid} value={st.uid}>
+                        {st.name || 'Alumno'}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {editingTaskId ? (
                   <span className="text-[11px] text-amber-700 font-semibold mt-1 block">
                     El alumno asignado no puede modificarse en una tarea ya creada.

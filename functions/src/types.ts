@@ -233,3 +233,66 @@ export interface AdminUpdateUserResponse {
   message: string;
 }
 
+/**
+ * Tipos de datos para el directorio seguro de perfiles y alumnos vinculados (SEC-01)
+ */
+export type PublicTeacherMonthlyPlanId = 'weekly_1' | 'weekly_2' | 'weekly_3';
+
+export interface PublicTeacherMonthlyPlan {
+  id: PublicTeacherMonthlyPlanId;
+  lessonsPerWeek: 1 | 2 | 3;
+  lessonsPerMonth: number;
+  price: number | null;
+  active: boolean;
+}
+
+export interface PublicTeacherProfile {
+  uid: string;
+  name: string;
+  photoURL: string | null;
+  instruments: string[];
+  education: string;
+  bio: string;
+  singleLessonPrice: number | null;
+  monthlyPlans: PublicTeacherMonthlyPlan[];
+}
+
+export interface GetPublicTeachersPayload {
+  teacherId?: string;
+  teacherIds?: string[];
+}
+
+export interface GetPublicTeachersResponse {
+  mode: 'catalog' | 'single' | 'batch';
+  teacher: PublicTeacherProfile | null;
+  teachers: PublicTeacherProfile[];
+}
+
+export interface TeacherLinkedStudentItem {
+  uid: string;
+  name: string;
+}
+
+export interface GetTeacherStudentsDirectoryPayload {
+  studentId?: string;
+}
+
+export interface GetTeacherStudentsDirectoryResponse {
+  activeStudents: TeacherLinkedStudentItem[];
+  historicalStudents: TeacherLinkedStudentItem[];
+}
+
+/**
+ * Tipos de datos para la creación segura de tareas en servidor (SEC-01)
+ */
+export interface CreateTaskCallablePayload {
+  studentId: string;
+  title: string;
+  description: string;
+  taskId?: string;
+}
+
+export interface CreateTaskCallableResponse {
+  taskId: string;
+}
+

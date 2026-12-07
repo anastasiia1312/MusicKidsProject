@@ -18,7 +18,6 @@ import { StudentDashboard } from './pages/student/StudentDashboard';
 import { LessonPage } from './pages/LessonPage';
 import { LandingPage } from './pages/LandingPage';
 import { PublicTeacherProfile } from './pages/teacher/PublicTeacherProfile';
-import { PublicStudentProfile } from './pages/student/PublicStudentProfile';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { TeacherCatalog } from './pages/student/TeacherCatalog';
 import { ProtectedRoute } from './components/ProtectedRoute';
@@ -48,13 +47,13 @@ function AppContent() {
       pathname === '/student/profile' ||
       pathname === '/profile' ||
       pathname === '/student/dashboard' ||
+      pathname === '/student/teachers' ||
       pathname === '/student/support' ||
       pathname === '/student/tasks' ||
       pathname === '/admin/dashboard' ||
       pathname === '/admin/support' ||
       pathname.startsWith('/lesson/') ||
       pathname.startsWith('/teacher/') ||
-      pathname.startsWith('/student/') ||
       pathname.startsWith('/admin/')
     ) {
       return pathname;
@@ -122,10 +121,12 @@ function AppContent() {
         currentPath === '/student/profile' ||
         currentPath === '/profile' ||
         currentPath === '/student/dashboard' ||
+        currentPath === '/student/teachers' ||
+        currentPath === '/student/support' ||
+        currentPath === '/student/tasks' ||
         currentPath === '/admin/dashboard' ||
         currentPath.startsWith('/lesson/') ||
         currentPath.startsWith('/teacher/') ||
-        currentPath.startsWith('/student/') ||
         currentPath.startsWith('/admin/') ||
         currentPath === '/select-role'
       ) {
@@ -173,22 +174,8 @@ function AppContent() {
     );
   }
 
-  // Renderizar perfil del alumno en modo solo lectura para el profesor: /student/:studentId
-  if (
-    currentPath.startsWith('/student/') &&
-    currentPath !== '/student/dashboard' &&
-    currentPath !== '/student/profile' &&
-    currentPath !== '/student/teachers' &&
-    currentPath !== '/student/support' &&
-    currentPath !== '/student/tasks'
-  ) {
-    const studentId = currentPath.replace('/student/', '').split('/')[0];
-    return (
-      <ProtectedRoute onRedirect={navigate}>
-        <PublicStudentProfile studentId={studentId} onNavigate={navigate} />
-      </ProtectedRoute>
-    );
-  }
+  // Ruta /student/:studentId deshabilitada temporalmente por SEC-01 (sin consumidores productivos activos)
+  // El perfil propio del alumno permanece disponible en /student/profile y /profile.
 
   // Renderizar la vista correspondiente a la ruta actual
   switch (currentPath) {

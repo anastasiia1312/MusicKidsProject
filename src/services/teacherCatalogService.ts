@@ -1,5 +1,4 @@
-import { collection, query, where, getDocs } from 'firebase/firestore';
-import { db } from './firebase';
+import { fetchPublicTeachersCatalog } from './userDirectoryService';
 
 export interface PublicTeacherCard {
   uid: string;
@@ -24,46 +23,26 @@ export function getInstrumentLabel(key: string): string {
 }
 
 /**
- * Obtiene los profesores activos de Firestore para el catálogo del alumno.
- * Regla de negocio: role === 'teacher' y status !== 'disabled'.
- * Omite deliberadamente campos privados como email o birthDate.
+ * Obtiene los profesores activos para el catálogo del alumno mediante la Cloud Function
+ * autorizada `getPublicTeachers` (sin lecturas directas de documentos privados en `users`).
  */
 export async function getActiveTeachers(): Promise<PublicTeacherCard[]> {
   try {
-    const usersRef = collection(db, 'users');
-    const q = query(usersRef, where('role', '==', 'teacher'));
-    const querySnapshot = await getDocs(q);
+    const publicTeachers = await fetchPublicTeachersCatalog();
 
-    const teachers: PublicTeacherCard[] = [];
-
-    querySnapshot.forEach((docSnap) => {
-      const data = docSnap.data();
-
-      // Excluir cuentas expresamente desactivadas
-      if (data.status === 'disabled') {
-        return;
-      }
-
-      // Sanitizar datos visibles al alumno
-      teachers.push({
-        uid: docSnap.id,
-        name: data.name?.trim() || 'Profesor de Música',
-        photoURL: data.photoURL || null,
-        instruments: Array.isArray(data.instruments) ? data.instruments : [],
-        bio: data.bio?.trim() || undefined,
-        singleLessonPrice:
-          typeof data.singleLessonPrice === 'number' && !isNaN(data.singleLessonPrice)
-            ? data.singleLessonPrice
-            : undefined,
-      });
-    });
-
-    // Ordenar alfabéticamente por nombre
-    teachers.sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
-
-    return teachers;
+    return publicTeachers.map((teacher) => ({
+      uid: teacher.uid,
+      name: teacher.name?.trim() || 'Profesor de Música',
+      photoURL: teacher.photoURL || null,
+      instruments: Array.isArray(teacher.instruments) ? teacher.instruments : [],
+      bio: teacher.bio?.trim() || undefined,
+      singleLessonPrice:
+        typeof teacher.singleLessonPrice === 'number' && !isNaN(teacher.singleLessonPrice)
+          ? teacher.singleLessonPrice
+          : undefined,
+    }));
   } catch (error) {
-    console.error('Error al consultar profesores activos en Firestore:', error);
+    console.error('Error al consultar catálogo de profesores activos:', error);
     throw error;
   }
 }

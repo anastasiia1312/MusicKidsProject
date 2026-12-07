@@ -30,6 +30,12 @@ import type {
   AdminCreateUserResponse,
   AdminUpdateUserPayload,
   AdminUpdateUserResponse,
+  GetPublicTeachersPayload,
+  GetPublicTeachersResponse,
+  GetTeacherStudentsDirectoryPayload,
+  GetTeacherStudentsDirectoryResponse,
+  CreateTaskCallablePayload,
+  CreateTaskCallableResponse,
 } from './types';
 import {
   createMonthlyBookingTransaction,
@@ -43,6 +49,11 @@ import {
 import { createManualLessonTransaction } from './manualLessonService';
 import { rescheduleLessonTransaction } from './rescheduleLessonService';
 import { adminCreateUserService, adminUpdateUserService } from './adminUserService';
+import {
+  getPublicTeachersService,
+  getTeacherStudentsDirectoryService,
+} from './userDirectoryService';
+import { createTaskTransaction } from './taskService';
 
 // Inicializar Firebase Admin SDK si no fue inicializado previamente
 if (getApps().length === 0) {
@@ -515,3 +526,115 @@ export const adminUpdateUser = onCall(
     }
   }
 );
+
+/**
+ * Cloud Function v2 Callable (solo lectura - SEC-01):
+ * Consulta segura de perfiles públicos de profesores activos con proyección estricta
+ * por lista blanca (sin datos personales privados ni cuentas desactivadas).
+ */
+export const getPublicTeachers = onCall(
+  {
+    region: 'us-central1',
+    cors: true,
+  },
+  async (request): Promise<GetPublicTeachersResponse> => {
+    if (!request.auth || !request.auth.uid) {
+      throw new HttpsError(
+        'unauthenticated',
+        'Debe iniciar sesión en MusicKids para consultar el catálogo de profesores.'
+      );
+    }
+
+    const callerUid = request.auth.uid;
+    const data = request.data as GetPublicTeachersPayload | undefined;
+
+    try {
+      return await getPublicTeachersService(db, callerUid, data);
+    } catch (err: any) {
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      console.error('Error interno al procesar getPublicTeachers.');
+      throw new HttpsError(
+        'internal',
+        'No se pudo consultar el catálogo de profesores en este momento.'
+      );
+    }
+  }
+);
+
+/**
+ * Cloud Function v2 Callable (solo lectura - SEC-01):
+ * Devuelve exclusivamente { uid, name } de los alumnos vinculados al profesor autenticado
+ * mediante abonos mensuales confirmados (`monthlyBookings` con `status === 'confirmed'`),
+ * separando alumnos activos (elegibles para nuevas operaciones) e históricos (solo lectura).
+ */
+export const getTeacherStudentsDirectory = onCall(
+  {
+    region: 'us-central1',
+    cors: true,
+  },
+  async (request): Promise<GetTeacherStudentsDirectoryResponse> => {
+    if (!request.auth || !request.auth.uid) {
+      throw new HttpsError(
+        'unauthenticated',
+        'Debe iniciar sesión como profesor para consultar sus alumnos vinculados.'
+      );
+    }
+
+    const callerUid = request.auth.uid;
+    const data = request.data as GetTeacherStudentsDirectoryPayload | undefined;
+
+    try {
+      return await getTeacherStudentsDirectoryService(db, callerUid, data);
+    } catch (err: any) {
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      console.error('Error interno al procesar getTeacherStudentsDirectory.');
+      throw new HttpsError(
+        'internal',
+        'No se pudo consultar el directorio de alumnos vinculados en este momento.'
+      );
+    }
+  }
+);
+
+/**
+ * Cloud Function v2 Callable (SEC-01):
+ * Creación segura y transaccional de tareas por profesores activos exclusivamente para
+ * alumnos activos vinculados mediante un abono mensual confirmado.
+ */
+export const createTask = onCall(
+  {
+    region: 'us-central1',
+    cors: true,
+  },
+  async (request): Promise<CreateTaskCallableResponse> => {
+    if (!request.auth || !request.auth.uid) {
+      throw new HttpsError(
+        'unauthenticated',
+        'Debe iniciar sesión como profesor para crear una tarea.'
+      );
+    }
+
+    const authenticatedTeacherId = request.auth.uid;
+    const data = request.data as CreateTaskCallablePayload;
+
+    if (!data || typeof data !== 'object') {
+      throw new HttpsError('invalid-argument', 'Los datos de la tarea son requeridos.');
+    }
+
+    try {
+      return await createTaskTransaction(db, authenticatedTeacherId, data);
+    } catch (err: any) {
+      if (err instanceof HttpsError) {
+        throw err;
+      }
+      console.error('Error interno al procesar createTask.');
+      throw new HttpsError('internal', 'No se pudo crear la tarea en este momento.');
+    }
+  }
+);
+
+

@@ -17,7 +17,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationsContext';
-import { getTeacherLessons, getStudents } from '../../services/lessonService';
+import { getTeacherLessons } from '../../services/lessonService';
+import {
+  fetchTeacherStudentsDirectory,
+  type TeacherLinkedStudent,
+} from '../../services/userDirectoryService';
 import {
   getTeacherMonthlyBookings,
   confirmMonthlyBookingPayment,
@@ -40,7 +44,6 @@ import {
   RESCHEDULE_SUCCESS_MESSAGE,
 } from '../../services/rescheduleLessonService';
 import type { Lesson } from '../../types/lesson';
-import type { UserProfile } from '../../types/auth';
 import type { MonthlyBooking } from '../../types/monthlyBooking';
 import { TeacherLayout } from '../../components/teacher/TeacherLayout';
 import { NotificationCenter } from '../../components/shared/NotificationCenter';
@@ -170,7 +173,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
   const { syncSourceData } = useNotifications();
 
   const [lessons, setLessons] = useState<Lesson[]>([]);
-  const [students, setStudents] = useState<UserProfile[]>([]);
+  const [students, setStudents] = useState<TeacherLinkedStudent[]>([]);
   const [loadingLessons, setLoadingLessons] = useState(true);
   const [lessonsError, setLessonsError] = useState<string | null>(null);
 
@@ -244,12 +247,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ onNavigate }
       setLoadingLessons(false);
     }
 
-    // 2. Cargar alumnos para relacionar nombres
+    // 2. Cargar alumnos vinculados (activos e históricos) para relacionar nombres en el historial
     try {
-      const studentList = await getStudents();
-      setStudents(studentList);
+      const directory = await fetchTeacherStudentsDirectory();
+      setStudents([...directory.activeStudents, ...directory.historicalStudents]);
     } catch (err: any) {
-      console.warn('Aviso al consultar lista de alumnos:', err);
+      console.warn('Aviso al consultar directorio de alumnos vinculados:', err);
     }
 
     // 3. Cargar abonos mensuales del profesor

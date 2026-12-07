@@ -20,7 +20,7 @@ import type { TeacherScheduleException } from '../../types/scheduleException';
 import type { MonthlyPlan } from '../../types/auth';
 import { getTeacherRecurringSlots, timeToMinutes } from '../../services/recurringScheduleService';
 import { getTeacherScheduleExceptions } from '../../services/teacherScheduleExceptionService';
-import { fetchUserProfile } from '../../services/authService';
+import { fetchPublicTeacherById } from '../../services/userDirectoryService';
 import {
   getAvailableMonthOptions,
   calculateMonthlyOccurrences,
@@ -161,10 +161,10 @@ export const MonthlyBookingSection: React.FC<MonthlyBookingSectionProps> = ({
           return { locks: [] as TeacherSlotLock[], blockedDates: [] as string[] };
         });
 
-      // 4. Si no se recibieron planes mensuales por props, cargarlos del perfil
+      // 4. Si no se recibieron planes mensuales por props, cargarlos vía perfil público autorizado
       const profilePromise =
         !monthlyPlansProp || monthlyPlansProp.length === 0
-          ? fetchUserProfile(teacherId).catch((err) => {
+          ? fetchPublicTeacherById(teacherId).catch((err) => {
               console.warn('Advertencia al consultar planes del profesor:', err);
               return null;
             })

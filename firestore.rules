@@ -41,8 +41,9 @@ service cloud.firestore {
     // Reglas para la colección de usuarios
     match /users/{userId} {
       // Un usuario autenticado puede leer su propio perfil siempre (incluso si está desactivado, para poder detectar su estado).
-      // Para leer perfiles ajenos (catálogo de profesores, alumnos en clase o panel de administración), debe ser un usuario activo.
-      allow read: if isSignedIn() && (request.auth.uid == userId || isActiveUser());
+      // La lectura directa de perfiles ajenos en `users` queda restringida exclusivamente a administradores activos (SEC-01).
+      // Los perfiles públicos de profesores y alumnos vinculados se consultan mediante Cloud Functions con proyección mínima.
+      allow read: if isSignedIn() && (request.auth.uid == userId || isActiveAdmin());
       
       // Permitir crear el perfil si está autenticado con el mismo UID y el rol es EXCLUSIVAMENTE 'student' o 'teacher'
       // El estado inicial (si se envía) debe ser 'active'. Se impide estrictamente registrarse como 'admin'.
@@ -357,27 +358,10 @@ service cloud.firestore {
       );
 
       // Creación:
-      // - Solo profesores activos (role == 'teacher' y status == 'active')
-      // - teacherId debe coincidir estrictamente con el UID autenticado
-      // - El alumno asignado debe ser un alumno registrado, activo y diferente del profesor
-      // - Validación estricta de campos obligatorios:
-      //   * title: string entre 3 y 150 caracteres
-      //   * description: string entre 5 y 10.000 caracteres
-      //   * studentId: string no vacío
-      //   * createdAt: debe estar presente
-      allow create: if isActiveUser()
-                    && currentUserData().get('role', '') == 'teacher'
-                    && request.resource.data.teacherId == request.auth.uid
-                    && request.resource.data.studentId is string
-                    && request.resource.data.studentId != request.auth.uid
-                    && isActiveStudentUser(request.resource.data.studentId)
-                    && request.resource.data.title is string
-                    && request.resource.data.title.size() >= 3
-                    && request.resource.data.title.size() <= 150
-                    && request.resource.data.description is string
-                    && request.resource.data.description.size() >= 5
-                    && request.resource.data.description.size() <= 10000
-                    && request.resource.data.createdAt != null;
+      // Toda creación de tareas se realiza exclusivamente desde el backend mediante la Cloud Function
+      // `createTask` con Firebase Admin SDK, que valida rol docente activo, alumno activo y vínculo
+      // confirmado en `monthlyBookings` (SEC-01).
+      allow create: if false;
 
       // Actualización:
       // - Solo el profesor titular activo dueño de la tarea (resource.data.teacherId == request.auth.uid)

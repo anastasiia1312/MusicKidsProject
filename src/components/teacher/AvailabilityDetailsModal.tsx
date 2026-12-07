@@ -6,7 +6,6 @@ import {
   Repeat,
   CheckCircle2,
   User,
-  Mail,
   Ban,
   Edit2,
   Trash2,
@@ -275,18 +274,6 @@ export const AvailabilityDetailsModal: React.FC<AvailabilityDetailsModalProps> =
                   {slot.bookedStudentName || slot.bookedLesson?.studentName || 'Alumno confirmado'}
                 </span>
               </div>
-
-              {(slot.bookedStudentEmail || slot.bookedLesson?.studentEmail) && (
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-indigo-100">
-                  <span className="font-semibold text-slate-500 flex items-center gap-1">
-                    <Mail className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Correo:</span>
-                  </span>
-                  <span className="font-bold text-slate-800">
-                    {slot.bookedStudentEmail || slot.bookedLesson?.studentEmail}
-                  </span>
-                </div>
-              )}
 
               {slot.bookedLessonTitle && (
                 <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-indigo-100">

@@ -21,7 +21,6 @@ import type { UserProfile } from '../types/auth';
 import { getTeacherLessons } from './lessonService';
 import { getTeacherMonthlyBookings } from './monthlyBookingConfirmationService';
 import { getTeacherRecurringSlots } from './recurringScheduleService';
-import { getStudents } from './lessonService';
 import {
   getLessonTimeWindow,
   getLessonTemporalState,
@@ -855,18 +854,10 @@ export async function fetchTeacherStatsData(teacherId: string): Promise<TeacherS
     console.warn('Aviso al recuperar slots recurrentes para estadísticas:', err);
   }
 
-  // 4. Obtener alumnos
-  let students: UserProfile[] = [];
-  try {
-    students = await getStudents();
-  } catch (err) {
-    console.warn('Aviso al recuperar lista de alumnos para estadísticas:', err);
-  }
-
   return {
     lessons,
     monthlyBookings,
     recurringSlots,
-    students,
+    students: [],
   };
 }

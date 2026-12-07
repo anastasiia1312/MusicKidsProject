@@ -11,8 +11,6 @@
 import {
   collection,
   doc,
-  addDoc,
-  setDoc,
   getDoc,
   getDocs,
   updateDoc,
@@ -21,6 +19,7 @@ import {
   where,
   serverTimestamp,
 } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import {
   ref,
   uploadBytes,
@@ -28,11 +27,12 @@ import {
   getBlob,
   deleteObject,
 } from 'firebase/storage';
-import { db, storage, auth } from './firebase';
-import { handleFirestoreError, OperationType, fetchUserProfile } from './authService';
-import { getTeacherLessons, getStudents } from './lessonService';
-import { getTeacherMonthlyBookings } from './monthlyBookingConfirmationService';
-import type { UserProfile } from '../types/auth';
+import { db, storage, auth, functions } from './firebase';
+import { handleFirestoreError, OperationType } from './authService';
+import {
+  fetchTeacherStudentsDirectory,
+  type TeacherStudentsDirectory,
+} from './userDirectoryService';
 import type {
   Task,
   TaskAttachment,
@@ -178,43 +178,73 @@ export async function getAuthenticatedBlobUrl(storagePath: string): Promise<stri
 }
 
 /**
- * Obtiene la lista de alumnos vinculados a un profesor (o alumnos activos disponibles)
+ * Obtiene el directorio de alumnos vinculados al profesor autenticado mediante
+ * abonos mensuales confirmados (`getTeacherStudentsDirectory`).
+ * Nunca consulta un listado global de `users` ni utiliza fallbacks sobre alumnos no vinculados.
  */
-export async function getTeacherLinkedStudents(teacherId: string): Promise<UserProfile[]> {
+export async function getTeacherLinkedStudents(
+  _teacherId?: string
+): Promise<TeacherStudentsDirectory> {
   try {
-    const [allStudents, lessons, monthlyBookings] = await Promise.all([
-      getStudents().catch(() => []),
-      getTeacherLessons(teacherId).catch(() => []),
-      getTeacherMonthlyBookings(teacherId).catch(() => []),
-    ]);
-
-    // Recolectar UIDs de alumnos vinculados por clases o abonos
-    const linkedStudentIds = new Set<string>();
-    lessons.forEach((l) => {
-      if (l.studentId) linkedStudentIds.add(l.studentId);
-    });
-    monthlyBookings.forEach((b) => {
-      if (b.studentId) linkedStudentIds.add(b.studentId);
-    });
-
-    const linkedStudents = allStudents.filter((s) => linkedStudentIds.has(s.uid));
-
-    // Si el profesor ya tiene alumnos vinculados por clases, los devuelve
-    // Si aún no tiene clases en el entorno de desarrollo, devuelve la lista de alumnos registrados
-    return linkedStudents.length > 0 ? linkedStudents : allStudents;
+    return await fetchTeacherStudentsDirectory();
   } catch (err) {
-    console.warn('Aviso al consultar alumnos vinculados:', err);
-    return await getStudents();
+    console.warn('Aviso al consultar alumnos vinculados para tareas:', err);
+    return { activeStudents: [], historicalStudents: [] };
   }
 }
 
+interface CreateTaskCallableRequest {
+  studentId: string;
+  title: string;
+  description: string;
+  taskId?: string;
+}
+
+interface CreateTaskCallableResponse {
+  taskId: string;
+}
+
+function formatCreateTaskError(error: any): Error {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  const rawMessage = typeof error?.message === 'string' ? error.message.trim() : '';
+
+  if (code.includes('unauthenticated')) {
+    return new Error('Tu sesión expiró. Iniciá sesión nuevamente para crear una tarea.');
+  }
+  if (code.includes('permission-denied')) {
+    return new Error(
+      rawMessage ||
+        'Solo podés asignar tareas a alumnos que hayan confirmado previamente un abono mensual con vos.'
+    );
+  }
+  if (code.includes('failed-precondition')) {
+    return new Error(
+      rawMessage || 'El alumno seleccionado no está activo o disponible para recibir nuevas tareas.'
+    );
+  }
+  if (code.includes('already-exists')) {
+    return new Error(
+      rawMessage || 'El identificador de tarea ya fue utilizado. Intentá nuevamente.'
+    );
+  }
+  if (code.includes('invalid-argument')) {
+    return new Error(rawMessage || 'Los datos ingresados para la tarea no son válidos.');
+  }
+  if (rawMessage && !rawMessage.toLowerCase().includes('internal')) {
+    return new Error(rawMessage);
+  }
+  return new Error('No se pudo crear la tarea en este momento. Intentá nuevamente.');
+}
+
 /**
- * Crea una nueva tarea en Firestore asignada a un alumno
+ * Crea una nueva tarea exclusivamente mediante la Cloud Function `createTask`.
+ * La autorización de rol docente, estado activo, vínculo por abono mensual confirmado y
+ * resolución de nombres se ejecutan íntegramente en servidor (sin escrituras directas ni fallbacks).
  */
 export async function createTask(
   teacherId: string,
-  teacherName: string,
-  teacherEmail: string,
+  _teacherName: string,
+  _teacherEmail: string,
   payload: CreateTaskPayload,
   customTaskId?: string
 ): Promise<string> {
@@ -231,45 +261,40 @@ export async function createTask(
     throw new Error('El título de la tarea debe tener entre 3 y 150 caracteres.');
   }
 
-  if (description.length < 5) {
-    throw new Error('La descripción debe contener al menos 5 caracteres con las instrucciones de la tarea.');
+  if (description.length < 5 || description.length > 10000) {
+    throw new Error(
+      'La descripción debe contener entre 5 y 10.000 caracteres con las instrucciones de la tarea.'
+    );
   }
 
   if (!studentId) {
     throw new Error('Debés seleccionar un alumno para asignarle la tarea.');
   }
 
-  // Obtener datos del alumno
-  const studentProfile = await fetchUserProfile(studentId);
-  const studentName = studentProfile?.name || 'Alumno MusicKids';
-  const studentEmail = studentProfile?.email || '';
-
-  const taskData = {
+  const requestPayload: CreateTaskCallableRequest = {
+    studentId,
     title,
     description,
-    teacherId,
-    teacherName: teacherName || currentUser.displayName || 'Profesor MusicKids',
-    teacherEmail: teacherEmail || currentUser.email || '',
-    studentId,
-    studentName,
-    studentEmail,
-    attachments: payload.attachments || [],
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
   };
 
+  if (typeof customTaskId === 'string' && customTaskId.trim().length > 0) {
+    requestPayload.taskId = customTaskId.trim();
+  }
+
+  const createTaskCallable = httpsCallable<
+    CreateTaskCallableRequest,
+    CreateTaskCallableResponse
+  >(functions, 'createTask');
+
   try {
-    if (customTaskId) {
-      const docRef = doc(db, TASKS_COLLECTION, customTaskId);
-      await setDoc(docRef, taskData);
-      return customTaskId;
-    } else {
-      const docRef = await addDoc(collection(db, TASKS_COLLECTION), taskData);
-      return docRef.id;
+    const response = await createTaskCallable(requestPayload);
+    const createdTaskId = response.data?.taskId;
+    if (typeof createdTaskId !== 'string' || !createdTaskId.trim()) {
+      throw new Error('El servidor no devolvió un identificador válido para la tarea creada.');
     }
+    return createdTaskId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, TASKS_COLLECTION);
-    throw error;
+    throw formatCreateTaskError(error);
   }
 }
 

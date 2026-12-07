@@ -17,6 +17,11 @@ import {
   getBuenosAiresNow,
   generateSlotLockKey,
 } from './monthlyBookingService';
+import {
+  isSafeDirectoryDocumentId,
+  isDirectoryUserActive,
+  findConfirmedMonthlyBookingRefForPair,
+} from './userDirectoryService';
 
 /**
  * Valida si una URL de Google Meet tiene formato estructural válido
@@ -49,18 +54,20 @@ export async function createManualLessonTransaction(
   } = payload;
 
   // 1. Validaciones previas de parámetros y tipos
-  if (!authenticatedTeacherId || typeof authenticatedTeacherId !== 'string') {
+  if (!isSafeDirectoryDocumentId(authenticatedTeacherId)) {
     throw new HttpsError(
       'unauthenticated',
       'Debe estar autenticado en MusicKids para crear una clase.'
     );
   }
+  const sanitizedTeacherId = authenticatedTeacherId.trim();
 
-  if (!studentId || typeof studentId !== 'string' || !studentId.trim()) {
+  if (!isSafeDirectoryDocumentId(studentId)) {
     throw new HttpsError('invalid-argument', 'Debe seleccionar un alumno válido.');
   }
+  const sanitizedStudentId = studentId.trim();
 
-  if (studentId.trim() === authenticatedTeacherId) {
+  if (sanitizedStudentId === sanitizedTeacherId) {
     throw new HttpsError('invalid-argument', 'El profesor no puede asignarse una clase a sí mismo.');
   }
 
@@ -113,11 +120,22 @@ export async function createManualLessonTransaction(
     );
   }
 
+  // 2.5. Verificación temprana del profesor autenticado activo (evita consultas por cuentas desactivadas)
+  const teacherRef = db.doc(`users/${sanitizedTeacherId}`);
+  const teacherDoc = await teacherRef.get();
+  if (!teacherDoc.exists) {
+    throw new HttpsError('permission-denied', 'El perfil del profesor no fue encontrado.');
+  }
+  const teacherData = teacherDoc.data() as Record<string, unknown>;
+  if (teacherData.role !== 'teacher' || !isDirectoryUserActive(teacherData)) {
+    throw new HttpsError('permission-denied', 'Solo profesores activos pueden programar clases.');
+  }
+
   // 3. Control de Idempotencia
   if (idempotencyKey && typeof idempotencyKey === 'string' && idempotencyKey.trim()) {
     const existingLessonSnap = await db
       .collection('lessons')
-      .where('teacherId', '==', authenticatedTeacherId)
+      .where('teacherId', '==', sanitizedTeacherId)
       .where('idempotencyKey', '==', idempotencyKey.trim())
       .limit(1)
       .get();
@@ -140,7 +158,7 @@ export async function createManualLessonTransaction(
       }
 
       // Validar si los parámetros de la solicitud coinciden exactamente con los de la clase existente
-      const matchesStudent = existingData.studentId === studentId.trim();
+      const matchesStudent = existingData.studentId === sanitizedStudentId;
       const matchesDate = formattedDateStr === cleanDate;
       const matchesTime = existingStartStr === cleanStartTime;
 
@@ -155,7 +173,7 @@ export async function createManualLessonTransaction(
         success: true,
         lessonId: existingLessonDoc.id,
         title: existingData.title || trimmedTitle,
-        teacherId: authenticatedTeacherId,
+        teacherId: sanitizedTeacherId,
         studentId: existingData.studentId,
         date: formattedDateStr,
         startTime: existingStartStr,
@@ -169,23 +187,30 @@ export async function createManualLessonTransaction(
     }
   }
 
-  // 4. Verificación de perfiles de usuario
-  const teacherDoc = await db.doc(`users/${authenticatedTeacherId}`).get();
-  if (!teacherDoc.exists) {
-    throw new HttpsError('permission-denied', 'El perfil del profesor no fue encontrado.');
+  // 4. Verificación de alumno activo y vínculo previo por abono mensual confirmado (SEC-01)
+  const studentRef = db.doc(`users/${sanitizedStudentId}`);
+  const studentDoc = await studentRef.get();
+  if (!studentDoc.exists) {
+    throw new HttpsError(
+      'permission-denied',
+      'Solo podés programar clases manuales para alumnos activos vinculados mediante un abono mensual confirmado.'
+    );
   }
-  const teacherData = teacherDoc.data()!;
-  if (teacherData.role !== 'teacher' || teacherData.status === 'disabled') {
-    throw new HttpsError('permission-denied', 'Solo profesores activos pueden programar clases.');
+  const studentData = studentDoc.data() as Record<string, unknown>;
+  if (studentData.role !== 'student' || !isDirectoryUserActive(studentData)) {
+    throw new HttpsError('failed-precondition', 'El alumno seleccionado no está activo o disponible.');
   }
 
-  const studentDoc = await db.doc(`users/${studentId.trim()}`).get();
-  if (!studentDoc.exists) {
-    throw new HttpsError('failed-precondition', 'El alumno seleccionado no existe.');
-  }
-  const studentData = studentDoc.data()!;
-  if (studentData.role !== 'student' || studentData.status === 'disabled') {
-    throw new HttpsError('failed-precondition', 'El alumno seleccionado no está activo o disponible.');
+  const confirmedBookingRef = await findConfirmedMonthlyBookingRefForPair(
+    db,
+    sanitizedTeacherId,
+    sanitizedStudentId
+  );
+  if (!confirmedBookingRef) {
+    throw new HttpsError(
+      'permission-denied',
+      'Solo podés programar clases manuales para alumnos que hayan confirmado previamente un abono mensual con vos.'
+    );
   }
 
   // 5. Verificación de excepciones del profesor (teacherScheduleExceptions)
@@ -295,8 +320,52 @@ export async function createManualLessonTransaction(
   const scheduleRef = db.doc(`teacherDailySchedule/${authenticatedTeacherId}_${cleanDate}`);
 
   return await db.runTransaction(async (transaction) => {
-    // a. Lectura previa obligatoria dentro de la transacción
-    const scheduleSnap = await transaction.get(scheduleRef);
+    // a. Lecturas previas obligatorias dentro de la transacción (re-verificación atómica SEC-01 + agenda)
+    const [txTeacherSnap, txStudentSnap, txBookingSnap, scheduleSnap] = await Promise.all([
+      transaction.get(teacherRef),
+      transaction.get(studentRef),
+      transaction.get(confirmedBookingRef),
+      transaction.get(scheduleRef),
+    ]);
+
+    const txTeacherData = txTeacherSnap.exists
+      ? (txTeacherSnap.data() as Record<string, unknown>)
+      : undefined;
+    if (!txTeacherData || txTeacherData.role !== 'teacher' || !isDirectoryUserActive(txTeacherData)) {
+      throw new HttpsError('permission-denied', 'Solo profesores activos pueden programar clases.');
+    }
+
+    const txStudentData = txStudentSnap.exists
+      ? (txStudentSnap.data() as Record<string, unknown>)
+      : undefined;
+    if (!txStudentData || txStudentData.role !== 'student' || !isDirectoryUserActive(txStudentData)) {
+      throw new HttpsError('failed-precondition', 'El alumno seleccionado no está activo o disponible.');
+    }
+
+    const txBookingData = txBookingSnap.exists
+      ? (txBookingSnap.data() as Record<string, unknown>)
+      : undefined;
+    if (
+      !txBookingData ||
+      txBookingData.teacherId !== sanitizedTeacherId ||
+      txBookingData.studentId !== sanitizedStudentId ||
+      txBookingData.status !== 'confirmed'
+    ) {
+      throw new HttpsError(
+        'permission-denied',
+        'Solo podés programar clases manuales para alumnos que hayan confirmado previamente un abono mensual con vos.'
+      );
+    }
+
+    const resolvedTeacherName =
+      typeof txTeacherData.name === 'string' && txTeacherData.name.trim().length > 0
+        ? txTeacherData.name.trim()
+        : 'Profesor';
+    const resolvedStudentName =
+      typeof txStudentData.name === 'string' && txStudentData.name.trim().length > 0
+        ? txStudentData.name.trim()
+        : 'Alumno';
+
     const existingIntervals: DailyIntervalSlot[] = scheduleSnap.exists
       ? scheduleSnap.data()?.intervals || []
       : [];
@@ -332,7 +401,7 @@ export async function createManualLessonTransaction(
       endMinutes,
       bookingId: lessonId,
       lessonId,
-      studentId: studentId.trim(),
+      studentId: sanitizedStudentId,
       status: 'scheduled',
       expiresAt: null,
     });
@@ -341,7 +410,7 @@ export async function createManualLessonTransaction(
     transaction.set(
       scheduleRef,
       {
-        teacherId: authenticatedTeacherId,
+        teacherId: sanitizedTeacherId,
         date: cleanDate,
         intervals: activeIntervals,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -349,7 +418,7 @@ export async function createManualLessonTransaction(
       { merge: true }
     );
 
-    // f. Crear la clase en la colección 'lessons'
+    // f. Crear la clase en la colección 'lessons' persistiendo nombres confiables del servidor (sin email)
     const [y, m, d] = cleanDate.split('-').map((v) => parseInt(v, 10));
     const [h, min] = cleanStartTime.split(':').map((v) => parseInt(v, 10));
     const classDateUtc = new Date(Date.UTC(y, m - 1, d, h + 3, min, 0)); // Compensación UTC-3 (Buenos Aires)
@@ -357,8 +426,10 @@ export async function createManualLessonTransaction(
     const lessonData = {
       id: lessonId,
       title: trimmedTitle,
-      teacherId: authenticatedTeacherId,
-      studentId: studentId.trim(),
+      teacherId: sanitizedTeacherId,
+      teacherName: resolvedTeacherName,
+      studentId: sanitizedStudentId,
+      studentName: resolvedStudentName,
       date: admin.firestore.Timestamp.fromDate(classDateUtc),
       duration: 45,
       status: 'scheduled',

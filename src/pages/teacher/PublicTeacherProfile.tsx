@@ -9,10 +9,9 @@ import {
   Loader2,
   DollarSign,
 } from 'lucide-react';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../services/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { MonthlyBookingSection } from '../../components/student/MonthlyBookingSection';
+import { fetchPublicTeacherById } from '../../services/userDirectoryService';
 import type { MonthlyPlan } from '../../types/auth';
 
 interface PublicTeacherProfileProps {
@@ -64,42 +63,33 @@ export const PublicTeacherProfile: React.FC<PublicTeacherProfileProps> = ({
       setTeacher(null);
 
       try {
-        const teacherDocRef = doc(db, 'users', teacherId.trim());
-        const docSnap = await getDoc(teacherDocRef);
+        const publicProfile = await fetchPublicTeacherById(teacherId.trim());
 
         if (!isMounted) return;
 
-        if (!docSnap.exists()) {
-          setErrorMessage('El profesor solicitado no existe o no se encuentra registrado en MusicKids.');
+        if (!publicProfile) {
+          setErrorMessage('El profesor solicitado no existe o no se encuentra disponible en MusicKids.');
           setLoading(false);
           return;
         }
 
-        const data = docSnap.data();
-
-        // Validar estrictamente que el rol sea "teacher"
-        if (data.role !== 'teacher') {
-          setErrorMessage('El perfil solicitado no pertenece a un profesor de MusicKids.');
-          setLoading(false);
-          return;
-        }
-
-        // Extraer exclusivamente los campos públicos permitidos
         const singleLessonPrice =
-          typeof data.singleLessonPrice === 'number' &&
-          !isNaN(data.singleLessonPrice) &&
-          data.singleLessonPrice > 0
-            ? data.singleLessonPrice
+          typeof publicProfile.singleLessonPrice === 'number' &&
+          !isNaN(publicProfile.singleLessonPrice) &&
+          publicProfile.singleLessonPrice > 0
+            ? publicProfile.singleLessonPrice
             : null;
 
-        const monthlyPlans = Array.isArray(data.monthlyPlans) ? data.monthlyPlans : [];
+        const monthlyPlans = Array.isArray(publicProfile.monthlyPlans)
+          ? publicProfile.monthlyPlans
+          : [];
 
         setTeacher({
-          name: data.name || 'Profesor de Música',
-          photoURL: data.photoURL || null,
-          instruments: Array.isArray(data.instruments) ? data.instruments : [],
-          education: data.education || '',
-          bio: data.bio || '',
+          name: publicProfile.name || 'Profesor de Música',
+          photoURL: publicProfile.photoURL || null,
+          instruments: Array.isArray(publicProfile.instruments) ? publicProfile.instruments : [],
+          education: publicProfile.education || '',
+          bio: publicProfile.bio || '',
           singleLessonPrice,
           monthlyPlans,
         });

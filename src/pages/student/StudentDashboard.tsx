@@ -24,7 +24,7 @@ import {
   getPendingBookingBankDetails,
 } from '../../services/monthlyBookingConfirmationService';
 import { getStudentTasks } from '../../services/taskService';
-import { fetchUserProfile } from '../../services/authService';
+import { fetchPublicTeachersByIds } from '../../services/userDirectoryService';
 import { formatLessonDateTime } from '../../utils/dateUtils';
 import {
   evaluateLessonMeetAccess,
@@ -182,22 +182,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ onNavigate }
 
     const missingTeacherIds = Array.from(
       new Set(
-        activePendingBookings
+        bookings
           .map((b) => b.teacherId)
           .filter((tid) => Boolean(tid) && !resolvedTeacherNames[tid])
       )
     );
 
     if (missingTeacherIds.length > 0) {
-      const profiles = await Promise.allSettled(
-        missingTeacherIds.map((tid) => fetchUserProfile(tid))
-      );
-      if (currentRequestId !== loadRequestIdRef.current) return;
-      profiles.forEach((res, idx) => {
-        if (res.status === 'fulfilled' && res.value?.name) {
-          resolvedTeacherNames[missingTeacherIds[idx]] = res.value.name;
-        }
-      });
+      try {
+        const publicTeachers = await fetchPublicTeachersByIds(missingTeacherIds);
+        if (currentRequestId !== loadRequestIdRef.current) return;
+        publicTeachers.forEach((teacher) => {
+          if (teacher?.uid && teacher?.name) {
+            resolvedTeacherNames[teacher.uid] = teacher.name;
+          }
+        });
+      } catch (err) {
+        console.warn('Aviso al resolver nombres públicos de profesores:', err);
+      }
     }
 
     setTeacherNameById(resolvedTeacherNames);

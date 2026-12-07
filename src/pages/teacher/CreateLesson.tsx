@@ -11,11 +11,14 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Navbar } from '../../components/common/Navbar';
-import { getStudents, createLesson } from '../../services/lessonService';
+import { createLesson } from '../../services/lessonService';
+import {
+  fetchTeacherStudentsDirectory,
+  type TeacherLinkedStudent,
+} from '../../services/userDirectoryService';
 import { getOrCreateTeacherPermanentMeetSpace } from '../../services/permanentMeetService';
 import { combineDateAndTimeToTimestamp } from '../../utils/dateUtils';
 import { LESSON_DURATION_MINUTES } from '../../types/lesson';
-import type { UserProfile } from '../../types/auth';
 
 interface CreateLessonProps {
   onNavigate: (path: string) => void;
@@ -30,7 +33,7 @@ export const CreateLesson: React.FC<CreateLessonProps> = ({ onNavigate }) => {
   const [time, setTime] = useState('');
   const duration = LESSON_DURATION_MINUTES;
 
-  const [students, setStudents] = useState<UserProfile[]>([]);
+  const [students, setStudents] = useState<TeacherLinkedStudent[]>([]);
   const [loadingStudents, setLoadingStudents] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -38,24 +41,27 @@ export const CreateLesson: React.FC<CreateLessonProps> = ({ onNavigate }) => {
   // Clave de idempotencia estable por intento de creación
   const submissionKeyRef = useRef<string | null>(null);
 
-  // Cargar lista de alumnos disponibles
+  // Cargar únicamente alumnos activos vinculados mediante abonos mensuales confirmados
   useEffect(() => {
     let isMounted = true;
 
     async function loadStudents() {
       try {
         setLoadingStudents(true);
-        const studentList = await getStudents();
+        const directory = await fetchTeacherStudentsDirectory();
+        const activeStudentList = directory.activeStudents;
         if (isMounted) {
-          setStudents(studentList);
-          if (studentList.length > 0) {
-            setStudentId(studentList[0].uid);
+          setStudents(activeStudentList);
+          if (activeStudentList.length > 0) {
+            setStudentId(activeStudentList[0].uid);
+          } else {
+            setStudentId('');
           }
         }
       } catch (err: any) {
-        console.error('Error al cargar lista de alumnos:', err);
+        console.error('Error al cargar lista de alumnos vinculados:', err);
         if (isMounted) {
-          setErrorMessage('No pudimos cargar la lista de alumnos. Intentá nuevamente.');
+          setErrorMessage('No pudimos cargar tus alumnos vinculados. Intentá nuevamente.');
         }
       } finally {
         if (isMounted) {
@@ -234,11 +240,11 @@ export const CreateLesson: React.FC<CreateLessonProps> = ({ onNavigate }) => {
                 {loadingStudents ? (
                   <div className="w-full pl-11 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-400 text-sm flex items-center gap-2">
                     <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-                    <span>Cargando alumnos registrados...</span>
+                    <span>Cargando alumnos vinculados...</span>
                   </div>
                 ) : students.length === 0 ? (
                   <div className="w-full pl-11 pr-4 py-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-sm">
-                    No hay alumnos registrados actualmente en la plataforma.
+                    Todavía no tenés alumnos vinculados con un abono mensual confirmado. Cuando un alumno confirme un abono con vos, aparecerá aquí para programar clases manuales.
                   </div>
                 ) : (
                   <select
@@ -254,7 +260,7 @@ export const CreateLesson: React.FC<CreateLessonProps> = ({ onNavigate }) => {
                   >
                     {students.map((st) => (
                       <option key={st.uid} value={st.uid}>
-                        {st.name || 'Alumno sin nombre'} ({st.email})
+                        {st.name || 'Alumno'}
                       </option>
                     ))}
                   </select>

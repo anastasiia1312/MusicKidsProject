@@ -5,13 +5,15 @@ import {
   getDocs,
   query,
   where,
-  documentId,
   Timestamp,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions, auth } from './firebase';
-import { handleFirestoreError, OperationType } from './authService';
-import type { UserProfile } from '../types/auth';
+import { handleFirestoreError, OperationType, fetchUserProfile } from './authService';
+import {
+  fetchPublicTeachersByIds,
+  fetchTeacherStudentsDirectory,
+} from './userDirectoryService';
 import type { Lesson, CreateLessonPayload } from '../types/lesson';
 
 interface CreateManualLessonCallablePayload {
@@ -55,8 +57,17 @@ export function formatManualLessonError(error: any): string {
     case 'unauthenticated':
       return 'Debés iniciar sesión en MusicKids para crear una clase.';
 
-    case 'permission-denied':
+    case 'permission-denied': {
+      const lowerPerm = rawMsg.toLowerCase();
+      if (
+        lowerPerm.includes('abono') ||
+        lowerPerm.includes('vincul') ||
+        lowerPerm.includes('víncul')
+      ) {
+        return rawMsg;
+      }
       return 'No tenés permisos para realizar esta acción. Solo profesores activos pueden programar clases.';
+    }
 
     case 'failed-precondition': {
       const lower = rawMsg.toLowerCase();
@@ -94,33 +105,6 @@ export function formatManualLessonError(error: any): string {
         return rawMsg;
       }
       return 'Ocurrió un error al registrar la clase. Por favor, intentá nuevamente.';
-  }
-}
-
-/**
- * Obtiene la lista de todos los usuarios registrados con rol 'student'
- */
-export async function getStudents(): Promise<UserProfile[]> {
-  const path = 'users';
-  try {
-    const q = query(collection(db, path), where('role', '==', 'student'));
-    const querySnapshot = await getDocs(q);
-    const students: UserProfile[] = [];
-    querySnapshot.forEach((docSnap) => {
-      const data = docSnap.data();
-      students.push({
-        uid: docSnap.id,
-        name: data.name || 'Alumno MusicKids',
-        email: data.email || '',
-        role: 'student',
-        status: data.status || 'active',
-        ...data,
-      } as UserProfile);
-    });
-    return students;
-  } catch (error) {
-    console.warn('Aviso al consultar alumnos:', error);
-    return [];
   }
 }
 
@@ -217,53 +201,142 @@ export async function createLesson(payload: CreateLessonPayload): Promise<string
 }
 
 /**
- * Helper para resolver y poblar los nombres y correos de profesor y alumno en una lista de clases
+ * Helper para resolver y poblar los nombres de profesor y alumno en una lista de clases
+ * sin realizar lecturas cruzadas de documentos privados de terceros en `users`.
+ *
+ * Prioridad:
+ * 1. `teacherName` / `studentName` ya almacenados en el documento de la clase.
+ * 2. Perfil propio del usuario autenticado (cuando coincide con `teacherId` o `studentId`).
+ * 3. Cloud Functions autorizadas (`getPublicTeachers` en lotes <= 30 y `getTeacherStudentsDirectory`).
+ * 4. Respaldo seguro `'Profesor'` / `'Alumno'` sin exponer `email` ni `birthDate`.
  */
 export async function populateLessonUsers(lessons: Lesson[]): Promise<Lesson[]> {
   if (lessons.length === 0) return [];
 
-  // Extraer todos los UIDs únicos de profesores y alumnos
-  const userIds = Array.from(
-    new Set([
-      ...lessons.map((l) => l.teacherId),
-      ...lessons.map((l) => l.studentId),
-    ])
-  ).filter(Boolean);
+  const currentUser = auth.currentUser;
+  const currentUid = currentUser?.uid || null;
 
-  if (userIds.length === 0) return lessons;
+  const teacherNameById = new Map<string, string>();
+  const studentNameById = new Map<string, string>();
 
-  const userCache = new Map<string, UserProfile>();
+  // 1. Aprovechar nombres ya almacenados en las clases
+  for (const lesson of lessons) {
+    if (lesson.teacherId && typeof lesson.teacherName === 'string' && lesson.teacherName.trim()) {
+      teacherNameById.set(lesson.teacherId, lesson.teacherName.trim());
+    }
+    if (lesson.studentId && typeof lesson.studentName === 'string' && lesson.studentName.trim()) {
+      studentNameById.set(lesson.studentId, lesson.studentName.trim());
+    }
+  }
+
+  // 2. Resolver nombre propio (solo documento del usuario autenticado, nunca terceros)
+  if (currentUid) {
+    const needsOwnTeacherName = lessons.some(
+      (l) => l.teacherId === currentUid && !teacherNameById.has(currentUid)
+    );
+    const needsOwnStudentName = lessons.some(
+      (l) => l.studentId === currentUid && !studentNameById.has(currentUid)
+    );
+
+    if (needsOwnTeacherName || needsOwnStudentName) {
+      let ownName = currentUser?.displayName?.trim() || '';
+      if (!ownName) {
+        try {
+          const ownProfile = await fetchUserProfile(currentUid);
+          ownName = ownProfile?.name?.trim() || '';
+        } catch {
+          // Respaldo seguro si falla la lectura propia
+        }
+      }
+      if (ownName) {
+        if (needsOwnTeacherName) teacherNameById.set(currentUid, ownName);
+        if (needsOwnStudentName) studentNameById.set(currentUid, ownName);
+      }
+    }
+  }
+
+  // 3. Identificar profesores y alumnos de terceros sin nombre almacenado
+  const missingTeacherIds = Array.from(
+    new Set(
+      lessons
+        .map((l) => l.teacherId)
+        .filter((tid): tid is string => Boolean(tid) && tid !== currentUid && !teacherNameById.has(tid))
+    )
+  );
+
+  const missingStudentIdsForTeacher =
+    currentUid &&
+    lessons.some(
+      (l) =>
+        l.teacherId === currentUid &&
+        Boolean(l.studentId) &&
+        l.studentId !== currentUid &&
+        !studentNameById.has(l.studentId)
+    );
 
   try {
-    // Firestore where in soporta hasta 30 elementos por lote
-    for (let i = 0; i < userIds.length; i += 30) {
-      const batchIds = userIds.slice(i, i + 30);
-      const q = query(
-        collection(db, 'users'),
-        where(documentId(), 'in', batchIds)
-      );
-      const snap = await getDocs(q);
-      snap.forEach((docSnap) => {
-        userCache.set(docSnap.id, docSnap.data() as UserProfile);
-      });
+    const [publicTeachers, teacherStudentsDir] = await Promise.all([
+      missingTeacherIds.length > 0
+        ? fetchPublicTeachersByIds(missingTeacherIds).catch((err) => {
+            console.warn('Aviso al resolver nombres de profesores en clases:', err);
+            return [];
+          })
+        : Promise.resolve([]),
+      missingStudentIdsForTeacher
+        ? fetchTeacherStudentsDirectory().catch((err) => {
+            console.warn('Aviso al resolver nombres de alumnos vinculados en clases:', err);
+            return { activeStudents: [], historicalStudents: [] };
+          })
+        : Promise.resolve(null),
+    ]);
+
+    for (const teacher of publicTeachers) {
+      if (teacher?.uid && teacher?.name?.trim()) {
+        teacherNameById.set(teacher.uid, teacher.name.trim());
+      }
+    }
+
+    if (teacherStudentsDir) {
+      for (const st of [
+        ...teacherStudentsDir.activeStudents,
+        ...teacherStudentsDir.historicalStudents,
+      ]) {
+        if (st?.uid && st?.name?.trim()) {
+          studentNameById.set(st.uid, st.name.trim());
+        }
+      }
     }
 
     return lessons.map((lesson) => {
-      const teacher = userCache.get(lesson.teacherId);
-      const student = userCache.get(lesson.studentId);
+      const resolvedTeacherName =
+        (typeof lesson.teacherName === 'string' && lesson.teacherName.trim()) ||
+        teacherNameById.get(lesson.teacherId) ||
+        'Profesor';
+      const resolvedStudentName =
+        (typeof lesson.studentName === 'string' && lesson.studentName.trim()) ||
+        studentNameById.get(lesson.studentId) ||
+        'Alumno';
 
       return {
         ...lesson,
         meetUrl: lesson.meetUrl,
-        teacherName: teacher?.name || 'Profesor',
-        teacherEmail: teacher?.email || '',
-        studentName: student?.name || 'Alumno',
-        studentEmail: student?.email || '',
+        teacherName: resolvedTeacherName,
+        teacherEmail: '',
+        studentName: resolvedStudentName,
+        studentEmail: '',
       };
     });
   } catch (error) {
-    console.error('Error al resolver usuarios de clases:', error);
-    return lessons;
+    console.error('Error al resolver nombres de usuarios en clases:', error);
+    return lessons.map((lesson) => ({
+      ...lesson,
+      teacherName:
+        (typeof lesson.teacherName === 'string' && lesson.teacherName.trim()) || 'Profesor',
+      teacherEmail: '',
+      studentName:
+        (typeof lesson.studentName === 'string' && lesson.studentName.trim()) || 'Alumno',
+      studentEmail: '',
+    }));
   }
 }
 
