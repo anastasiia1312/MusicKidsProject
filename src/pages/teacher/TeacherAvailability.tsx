@@ -121,8 +121,25 @@ export const formatDateToLocalISO = (d: Date): string => {
   return `${year}-${month}-${day}`;
 };
 
+const SHORT_MONTH_NAMES = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+];
+
+const MOBILE_DAY_ABBREVIATIONS = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'];
+
 /**
- * Formatea el rango de la semana para la cabecera del calendario.
+ * Formatea el rango de la semana para la cabecera del calendario en escritorio.
  * Ejemplo: "7 de septiembre - 13 de septiembre, 2026"
  */
 export const formatWeekRangeLabel = (monday: Date, sunday: Date): string => {
@@ -140,11 +157,78 @@ export const formatWeekRangeLabel = (monday: Date, sunday: Date): string => {
   return `${startDay} de ${startMonth} - ${endDay} de ${endMonth}, ${startYear}`;
 };
 
+/**
+ * Formatea el rango semanal de forma compacta para pantallas móviles (< 1024 px).
+ * - Mismo mes y año: "7 – 13 de diciembre, 2026"
+ * - Distinto mes, mismo año: "30 nov – 6 dic, 2026"
+ * - Distinto año: "28 dic 2026 – 3 ene 2027"
+ */
+export const formatCompactWeekRangeLabel = (monday: Date, sunday: Date): string => {
+  const startDay = monday.getDate();
+  const startMonthIdx = monday.getMonth();
+  const startYear = monday.getFullYear();
+
+  const endDay = sunday.getDate();
+  const endMonthIdx = sunday.getMonth();
+  const endYear = sunday.getFullYear();
+
+  if (startYear !== endYear) {
+    return `${startDay} ${SHORT_MONTH_NAMES[startMonthIdx]} ${startYear} – ${endDay} ${SHORT_MONTH_NAMES[endMonthIdx]} ${endYear}`;
+  }
+
+  if (startMonthIdx !== endMonthIdx) {
+    return `${startDay} ${SHORT_MONTH_NAMES[startMonthIdx]} – ${endDay} ${SHORT_MONTH_NAMES[endMonthIdx]}, ${startYear}`;
+  }
+
+  return `${startDay} – ${endDay} de ${MONTH_NAMES[startMonthIdx]}, ${startYear}`;
+};
+
+/**
+ * Formatea una fecha ISO local "YYYY-MM-DD" a fecha completa legible en español.
+ * Ejemplo: "Lunes, 7 de diciembre de 2026"
+ */
+export const formatFullDayHeaderLabel = (dateStr: string): string => {
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  const year = parseInt(parts[0], 10);
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  const day = parseInt(parts[2], 10);
+  const d = new Date(year, monthIdx, day);
+  if (isNaN(d.getTime())) return dateStr;
+
+  const dayName = DAY_NAMES_BY_INDEX[d.getDay()];
+  const monthName = MONTH_NAMES[monthIdx];
+  return `${dayName}, ${day} de ${monthName} de ${year}`;
+};
+
+/**
+ * Garantiza una selección válida dentro de la semana visible:
+ * 1) Mantiene la fecha seleccionada si pertenece a la semana.
+ * 2) Si no pertenece, selecciona el día actual si está en la semana.
+ * 3) En caso contrario, selecciona el primer día (lunes) de la semana visible.
+ */
+export const resolveSelectedDateForWeek = (
+  weekDateStrings: string[],
+  currentSelectedDate: string,
+  todayStr: string
+): string => {
+  if (weekDateStrings.includes(currentSelectedDate)) {
+    return currentSelectedDate;
+  }
+  if (weekDateStrings.includes(todayStr)) {
+    return todayStr;
+  }
+  return weekDateStrings[0] || todayStr;
+};
+
 export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavigate }) => {
   const { user, role } = useAuth();
 
   // Estados del calendario semanal
   const [currentMonday, setCurrentMonday] = useState<Date>(() => getMondayOfWeek(new Date()));
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() =>
+    formatDateToLocalISO(new Date())
+  );
   const [recurringSlots, setRecurringSlots] = useState<TeacherRecurringSlot[]>([]);
   const [teacherLessons, setTeacherLessons] = useState<Lesson[]>([]);
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(true);
@@ -295,23 +379,46 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
     loadAvailability();
   }, [loadAvailability]);
 
-  // Manejadores de navegación semanal
+  // Manejadores de navegación semanal (conservando la lógica de cálculo y manteniendo selección válida en móvil)
+  const navigateToWeekMonday = (targetDate: Date, preferredDateStr?: string) => {
+    const normalizedMonday = getMondayOfWeek(targetDate);
+    const newWeekDates = [0, 1, 2, 3, 4, 5, 6].map((offset) =>
+      formatDateToLocalISO(
+        new Date(
+          normalizedMonday.getFullYear(),
+          normalizedMonday.getMonth(),
+          normalizedMonday.getDate() + offset
+        )
+      )
+    );
+    const currentToday = formatDateToLocalISO(new Date());
+    setCurrentMonday(normalizedMonday);
+    setSelectedDateStr(
+      resolveSelectedDateForWeek(newWeekDates, preferredDateStr ?? '', currentToday)
+    );
+  };
+
   const handlePrevWeek = () => {
-    setCurrentMonday((prev) => {
-      const d = new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() - 7);
-      return getMondayOfWeek(d);
-    });
+    const d = new Date(
+      currentMonday.getFullYear(),
+      currentMonday.getMonth(),
+      currentMonday.getDate() - 7
+    );
+    navigateToWeekMonday(d);
   };
 
   const handleNextWeek = () => {
-    setCurrentMonday((prev) => {
-      const d = new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 7);
-      return getMondayOfWeek(d);
-    });
+    const d = new Date(
+      currentMonday.getFullYear(),
+      currentMonday.getMonth(),
+      currentMonday.getDate() + 7
+    );
+    navigateToWeekMonday(d);
   };
 
   const handleToday = () => {
-    setCurrentMonday(getMondayOfWeek(new Date()));
+    const now = new Date();
+    navigateToWeekMonday(now, formatDateToLocalISO(now));
   };
 
   // Manejadores del formulario de creación
@@ -470,7 +577,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
       setStartTime('');
 
       const slotMonday = getMondayOfWeek(selectedDay);
-      setCurrentMonday(slotMonday);
+      navigateToWeekMonday(slotMonday, trimmedDate);
 
       // Recargar disponibilidad
       await loadAvailability();
@@ -853,6 +960,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
     return {
       name: dayNames[i],
       shortName: shortNames[i],
+      mobileAbbr: MOBILE_DAY_ABBREVIATIONS[i],
       dateNumber: dayDate.getDate(),
       dateStr,
       isToday: dateStr === todayStr,
@@ -864,6 +972,13 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
   });
 
   const totalVisibleSlots = weekDays.reduce((acc, d) => acc + d.slots.length, 0);
+  const effectiveSelectedDateStr = resolveSelectedDateForWeek(
+    weekDays.map((d) => d.dateStr),
+    selectedDateStr,
+    todayStr
+  );
+  const selectedMobileDay =
+    weekDays.find((d) => d.dateStr === effectiveSelectedDateStr) || weekDays[0];
 
   return (
     <TeacherLayout activeSection="classes" onNavigate={onNavigate}>
@@ -1065,15 +1180,15 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
           {/* COLUMNA IZQUIERDA: CALENDARIO SEMANAL */}
           <section
             id="weekly-calendar-card"
-            className="lg:col-span-7 xl:col-span-8 bg-white rounded-3xl p-5 sm:p-7 border border-slate-200/80 shadow-xs space-y-6"
+            className="lg:col-span-7 xl:col-span-8 bg-white rounded-3xl p-3.5 sm:p-6 lg:p-7 border border-slate-200/80 shadow-xs space-y-5 lg:space-y-6 min-w-0"
           >
             {/* Cabecera y Navegación Semanal */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 lg:gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-2xl bg-[#E8F3F8] text-[#00537A] flex items-center justify-center shrink-0">
                   <Calendar className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2
                     id="weekly-calendar-heading"
                     className="text-lg sm:text-xl font-bold text-slate-900"
@@ -1087,13 +1202,13 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
               </div>
 
               {/* Controles de Navegación Semanal */}
-              <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
-                <div className="flex items-center gap-1">
+              <div className="w-full lg:w-auto flex items-center gap-2 self-stretch lg:self-center">
+                <div className="w-full lg:w-auto flex items-center justify-between lg:justify-start gap-1.5 lg:gap-1 min-w-0">
                   <button
                     type="button"
                     id="btn-calendar-prev-week"
                     onClick={handlePrevWeek}
-                    className="p-2 rounded-xl text-slate-600 hover:text-[#00537A] hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer"
+                    className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 p-2 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-[#00537A] hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer shrink-0"
                     title="Semana anterior"
                     aria-label="Semana anterior"
                   >
@@ -1102,16 +1217,21 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
 
                   <div
                     id="calendar-week-range-label"
-                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm font-bold text-slate-800 text-center whitespace-nowrap select-none"
+                    className="flex-1 lg:flex-none min-w-0 px-2.5 lg:px-3 py-2 lg:py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm font-bold text-slate-800 text-center lg:whitespace-nowrap select-none leading-tight"
                   >
-                    {formatWeekRangeLabel(currentMonday, currentSunday)}
+                    <span className="lg:hidden">
+                      {formatCompactWeekRangeLabel(currentMonday, currentSunday)}
+                    </span>
+                    <span className="hidden lg:inline">
+                      {formatWeekRangeLabel(currentMonday, currentSunday)}
+                    </span>
                   </div>
 
                   <button
                     type="button"
                     id="btn-calendar-next-week"
                     onClick={handleNextWeek}
-                    className="p-2 rounded-xl text-slate-600 hover:text-[#00537A] hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer"
+                    className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 p-2 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-[#00537A] hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer shrink-0"
                     title="Semana siguiente"
                     aria-label="Semana siguiente"
                   >
@@ -1122,7 +1242,7 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
                     type="button"
                     id="btn-calendar-today"
                     onClick={handleToday}
-                    className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-[#00537A] hover:bg-[#E8F3F8] border border-slate-200 transition-colors cursor-pointer"
+                    className="hidden lg:inline-flex items-center justify-center px-2.5 py-1.5 rounded-xl text-xs font-bold text-[#00537A] hover:bg-[#E8F3F8] border border-slate-200 transition-colors cursor-pointer shrink-0"
                     title="Volver a la semana actual"
                   >
                     Hoy
@@ -1139,11 +1259,200 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
               </div>
             )}
 
-            {/* Mensaje cuando la semana no tiene horarios */}
+            {/* PRESENTACIÓN MÓVIL (< 1024 px): Selector compacto de 7 días + Lista vertical del día seleccionado */}
+            {!isLoadingSlots && (
+              <div id="mobile-weekly-calendar" className="lg:hidden space-y-4">
+                {/* Selector semanal compacto en una sola fila (7 columnas iguales sin scroll horizontal) */}
+                <div
+                  role="tablist"
+                  aria-label="Selector de días de la semana"
+                  className="grid grid-cols-7 gap-1 sm:gap-2 w-full"
+                >
+                  {weekDays.map((day) => {
+                    const isSelected = day.dateStr === effectiveSelectedDateStr;
+                    const hasSlots = day.slots.length > 0;
+                    const slotCountLabel =
+                      day.slots.length === 0
+                        ? 'sin horarios'
+                        : day.slots.length === 1
+                        ? '1 horario'
+                        : `${day.slots.length} horarios`;
+                    const dayBlockSuffix = day.vacation
+                      ? ', período bloqueado'
+                      : day.blockedDate
+                      ? ', día bloqueado'
+                      : '';
+
+                    let buttonStyle =
+                      'bg-slate-50/80 text-slate-800 border-slate-200/80 hover:bg-slate-100/80';
+                    if (isSelected) {
+                      buttonStyle = day.isToday
+                        ? 'bg-[#00537A] text-white border-[#00537A] shadow-sm ring-2 ring-[#FFB800]/80 ring-offset-1'
+                        : 'bg-[#00537A] text-white border-[#00537A] shadow-sm';
+                    } else if (day.isToday) {
+                      buttonStyle =
+                        'bg-[#E8F3F8] text-[#00537A] border-[#00537A]/50 ring-1 ring-[#00537A]/20';
+                    } else if (day.vacation) {
+                      buttonStyle = 'bg-amber-50/70 text-amber-950 border-amber-200/80';
+                    } else if (day.blockedDate) {
+                      buttonStyle = 'bg-rose-50/70 text-rose-950 border-rose-200/80';
+                    }
+
+                    return (
+                      <button
+                        key={day.dateStr}
+                        type="button"
+                        role="tab"
+                        id={`mobile-day-tab-${day.dateStr}`}
+                        aria-selected={isSelected}
+                        aria-current={day.isToday ? 'date' : undefined}
+                        aria-label={`${day.name} ${day.dateNumber}${day.isToday ? ', hoy' : ''}, ${slotCountLabel}${dayBlockSuffix}`}
+                        onClick={() => setSelectedDateStr(day.dateStr)}
+                        className={`w-full min-h-[60px] flex flex-col items-center justify-center rounded-2xl border py-2 px-0.5 transition-all cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00537A]/50 ${buttonStyle}`}
+                      >
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-bold tracking-tight uppercase leading-none ${
+                            isSelected
+                              ? 'text-white/85'
+                              : day.isToday
+                              ? 'text-[#00537A]'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {day.mobileAbbr}
+                        </span>
+                        <span
+                          className={`text-sm sm:text-base font-extrabold leading-none mt-1.5 ${
+                            isSelected
+                              ? 'text-white'
+                              : day.isToday
+                              ? 'text-[#00537A]'
+                              : 'text-slate-900'
+                          }`}
+                        >
+                          {day.dateNumber}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full mt-1.5 ${
+                            hasSlots
+                              ? isSelected
+                                ? 'bg-[#FFB800]'
+                                : 'bg-[#00537A]'
+                              : 'bg-transparent'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Panel del día seleccionado: fecha completa + acciones de gestión del día + horarios */}
+                {selectedMobileDay && (
+                  <div
+                    role="tabpanel"
+                    aria-labelledby={`mobile-day-tab-${selectedMobileDay.dateStr}`}
+                    className="space-y-3 pt-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3
+                            id="mobile-selected-day-heading"
+                            className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug"
+                          >
+                            {formatFullDayHeaderLabel(selectedMobileDay.dateStr)}
+                          </h3>
+                          {selectedMobileDay.isToday && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#E8F3F8] text-[#00537A] border border-[#00537A]/20">
+                              Hoy
+                            </span>
+                          )}
+                        </div>
+
+                        {(selectedMobileDay.vacation || selectedMobileDay.blockedDate) && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {selectedMobileDay.vacation ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100/90 text-amber-900 border border-amber-200 text-[11px] font-bold">
+                                <Ban className="w-3 h-3 text-amber-700 shrink-0" />
+                                <span>Período bloq.</span>
+                              </span>
+                            ) : selectedMobileDay.blockedDate ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100/90 text-rose-900 border border-rose-200 text-[11px] font-bold">
+                                <Ban className="w-3 h-3 text-rose-700 shrink-0" />
+                                <span>Bloqueado</span>
+                              </span>
+                            ) : null}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!selectedMobileDay.isToday && (
+                          <button
+                            type="button"
+                            id="btn-calendar-today-mobile"
+                            onClick={handleToday}
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold text-[#00537A] hover:bg-[#E8F3F8] border border-slate-200 transition-colors cursor-pointer"
+                            title="Volver al día actual"
+                          >
+                            Hoy
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          id="btn-mobile-manage-day"
+                          onClick={() =>
+                            setSelectedDayException({
+                              exception:
+                                selectedMobileDay.vacation ||
+                                selectedMobileDay.blockedDate ||
+                                null,
+                              dateStr: selectedMobileDay.dateStr,
+                              dayName: selectedMobileDay.name,
+                              slotsCount: selectedMobileDay.slots.length,
+                            })
+                          }
+                          className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:text-[#00537A] bg-slate-50 hover:bg-[#E8F3F8]/70 border border-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                          title={`Ver detalles o bloquear ${selectedMobileDay.name} ${selectedMobileDay.dateStr}`}
+                        >
+                          {selectedMobileDay.vacation || selectedMobileDay.blockedDate
+                            ? 'Ver bloqueo'
+                            : 'Gestionar día'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Lista vertical de horarios exclusivamente del día seleccionado */}
+                    {selectedMobileDay.slots.length > 0 ? (
+                      <div id="mobile-selected-day-slots" className="space-y-2">
+                        {selectedMobileDay.slots.map((slot, sIdx) => (
+                          <AvailabilitySlotCard
+                            key={slot.id || `${slot.date}-${slot.startTime}-${sIdx}`}
+                            slot={slot}
+                            variant="mobile-row"
+                            onClick={() => setSelectedSlotForDetails(slot)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div
+                        id="mobile-selected-day-empty"
+                        className="py-5 px-4 rounded-2xl bg-slate-50/90 border border-slate-200/70 text-center text-slate-500 text-xs sm:text-sm font-medium"
+                      >
+                        No hay horarios para este día
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Mensaje cuando la semana no tiene horarios (Escritorio >= 1024 px) */}
             {!isLoadingSlots && totalVisibleSlots === 0 && (
               <div
                 id="weekly-calendar-empty-notice"
-                className="p-6 rounded-2xl bg-slate-50/90 border border-slate-200/70 text-center text-slate-500 text-sm flex flex-col items-center justify-center gap-2"
+                className="hidden lg:flex p-6 rounded-2xl bg-slate-50/90 border border-slate-200/70 text-center text-slate-500 text-sm flex-col items-center justify-center gap-2"
               >
                 <Calendar className="w-6 h-6 text-slate-400 shrink-0" />
                 <span className="font-semibold text-slate-700">No hay horarios disponibles configurados para esta semana.</span>
@@ -1151,8 +1460,8 @@ export const TeacherAvailability: React.FC<TeacherAvailabilityProps> = ({ onNavi
               </div>
             )}
 
-            {/* CUADRÍCULA DE 7 DÍAS (Lunes a Domingo) */}
-            <div className="overflow-x-auto pb-2 -mx-2 sm:mx-0 px-2 sm:px-0">
+            {/* CUADRÍCULA DE 7 DÍAS (Solo Escritorio >= 1024 px: Lunes a Domingo) */}
+            <div className="hidden lg:block overflow-x-auto pb-2 -mx-2 sm:mx-0 px-2 sm:px-0">
               <div className="grid grid-cols-7 gap-2.5 min-w-[640px]">
                 {weekDays.map((day) => (
                   <div

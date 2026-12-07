@@ -166,16 +166,16 @@ export const Register: React.FC<RegisterProps> = ({ onNavigate }) => {
       {/* Header Geometric Balance (Idéntico a LandingPage) */}
       <header
         id="register-header"
-        className="w-full max-w-7xl mx-auto px-6 sm:px-10 lg:px-16 pt-8 pb-4 flex items-center justify-between shrink-0 relative z-10"
+        className="w-full max-w-7xl mx-auto px-3 sm:px-10 lg:px-16 pt-5 pb-3 sm:pt-8 sm:pb-4 flex items-center justify-between gap-2 sm:gap-4 shrink-0 relative z-10"
       >
         {/* Logotipo MusicKids */}
         <div
           id="navbar-brand"
-          className="flex items-center gap-1 cursor-pointer group select-none"
+          className="min-h-[44px] sm:min-h-0 flex items-center gap-0.5 sm:gap-1 cursor-pointer group select-none shrink-0"
           onClick={() => onNavigate('/')}
         >
           <span
-            className="font-abril text-[28px] sm:text-[32px] text-[#00537A] tracking-normal leading-none"
+            className="font-abril text-[19px] sm:text-[32px] text-[#00537A] tracking-normal leading-none"
             style={{ fontFamily: "'Abril Fatface', cursive, serif" }}
           >
             Music
@@ -183,11 +183,11 @@ export const Register: React.FC<RegisterProps> = ({ onNavigate }) => {
           <img
             src="/images/logo-clef.png"
             alt="Clave de Sol MusicKids"
-            className="h-9 sm:h-11 w-auto object-contain -mx-0.5 -mt-1 select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+            className="h-[26px] sm:h-11 w-auto object-contain -mx-0.5 -mt-0.5 sm:-mt-1 select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
             referrerPolicy="no-referrer"
           />
           <span
-            className="font-abril text-[28px] sm:text-[32px] text-[#00537A] tracking-normal leading-none"
+            className="font-abril text-[19px] sm:text-[32px] text-[#00537A] tracking-normal leading-none"
             style={{ fontFamily: "'Abril Fatface', cursive, serif" }}
           >
             Kids
@@ -195,17 +195,18 @@ export const Register: React.FC<RegisterProps> = ({ onNavigate }) => {
         </div>
 
         {/* Acciones de Navegación: "Iniciar sesión" + Botón "REGISTRO" */}
-        <div className="flex items-center gap-6 sm:gap-8">
+        <div className="flex items-center gap-2.5 sm:gap-8 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('/login')}
-            className="text-sm font-semibold text-[#00537A] hover:text-[#003954] hover:underline cursor-pointer transition-colors"
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center text-[12px] sm:text-sm font-semibold text-[#00537A] hover:text-[#003954] hover:underline cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
             Iniciar sesión
           </button>
           <button
             type="button"
-            className="rounded-full bg-[#00537A] text-white text-xs sm:text-sm font-bold tracking-wider uppercase px-6 py-2.5 cursor-default select-none shadow-none"
+            aria-current="page"
+            className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center rounded-full bg-[#00537A] text-white text-[11px] sm:text-sm font-bold tracking-wide sm:tracking-wider uppercase px-3 py-2 sm:px-6 sm:py-2.5 cursor-default select-none shadow-none whitespace-nowrap shrink-0"
           >
             REGISTRO
           </button>

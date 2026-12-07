@@ -44,6 +44,13 @@ interface LessonPageProps {
   onNavigate: (path: string) => void;
 }
 
+function getUserInitial(name: string | null | undefined, fallback: string): string {
+  const trimmed = name?.trim();
+  if (!trimmed) return fallback;
+  const firstChar = Array.from(trimmed)[0];
+  return firstChar ? firstChar.toLocaleUpperCase('es-AR') : fallback;
+}
+
 export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) => {
   const { user, role, userProfile, logout } = useAuth();
 
@@ -65,6 +72,37 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
     () => (lesson ? getLessonTemporalState(lesson, nowMs) : null),
     [lesson, nowMs]
   );
+
+  const userInitial = getUserInitial(
+    userProfile?.name,
+    role === 'teacher' ? 'P' : role === 'student' ? 'A' : 'U'
+  );
+
+  const meetUnavailableLabel =
+    meetAccess.reason === 'pending_payment'
+      ? 'Meet pendiente de pago'
+      : meetAccess.reason === 'cancelled'
+      ? 'Clase cancelada'
+      : 'Meet sin asignar';
+
+  const mobileMeetStatusMessage = meetAccess.canJoin
+    ? null
+    : meetAccess.reason === 'before_start'
+    ? meetAccess.availabilityMessage
+    : lesson
+    ? meetUnavailableLabel
+    : null;
+
+  useEffect(() => {
+    if (!profileDropdownOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProfileDropdownOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [profileDropdownOpen]);
 
   useEffect(() => {
     let isMounted = true;
@@ -163,22 +201,22 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
         />
       </svg>
 
-      {/* HEADER SUPERIOR (estilo exacto del mockup clase.png) */}
+      {/* HEADER SUPERIOR (responsive en móvil, diseño original intacto en escritorio >= 1024px) */}
       <header
         id="lesson-page-header"
-        className="w-full px-4 sm:px-6 lg:px-8 pt-5 pb-3 flex items-center justify-between relative z-20"
+        className="w-full px-3 sm:px-6 lg:px-8 pt-[calc(0.75rem+env(safe-area-inset-top))] lg:pt-5 pb-2 lg:pb-3 flex items-center justify-between gap-2 lg:gap-4 relative z-40"
       >
-        {/* Lado izquierdo: Logotipo MusicKids + Flecha Volver + Título de la clase */}
-        <div className="flex items-center gap-3 sm:gap-5 min-w-0">
+        {/* Lado izquierdo: Logotipo MusicKids (+ Flecha Volver y Título en escritorio) */}
+        <div className="flex items-center gap-3 lg:gap-5 min-w-0">
           {/* Logotipo oficial MusicKids */}
           <div
             id="navbar-brand"
-            className="flex items-center gap-1 cursor-pointer select-none shrink-0"
+            className="flex items-center gap-0.5 sm:gap-1 cursor-pointer select-none shrink-0 min-h-[44px] lg:min-h-0"
             onClick={handleBack}
             title="Ir al panel"
           >
             <span
-              className="font-abril text-[24px] sm:text-[28px] text-[#00537A] tracking-normal leading-none"
+              className="font-abril text-[19px] sm:text-[26px] lg:text-[28px] text-[#00537A] tracking-normal leading-none"
               style={{ fontFamily: "'Abril Fatface', cursive, serif" }}
             >
               Music
@@ -186,20 +224,20 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
             <img
               src="/images/logo-clef.png"
               alt="Clave de Sol MusicKids"
-              className="w-5 h-7 sm:w-6 sm:h-8 object-contain -mt-1 transform -rotate-12 drop-shadow-xs inline-block"
+              className="w-4 h-6 sm:w-5 sm:h-7 lg:w-6 lg:h-8 object-contain -mt-0.5 sm:-mt-1 transform -rotate-12 drop-shadow-xs inline-block"
             />
             <span
-              className="font-parkinsans font-extrabold text-[24px] sm:text-[28px] text-[#FAB816] -ml-0.5 tracking-tight leading-none"
+              className="font-parkinsans font-extrabold text-[19px] sm:text-[26px] lg:text-[28px] text-[#FAB816] -ml-0.5 tracking-tight leading-none"
               style={{ fontFamily: "'Parkinsans', sans-serif" }}
             >
               Kids
             </span>
           </div>
 
-          <div className="h-6 w-px bg-slate-300 hidden sm:block shrink-0" />
+          <div className="h-6 w-px bg-slate-300 hidden lg:block shrink-0" />
 
-          {/* Flecha Volver y Título de la Clase */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          {/* Flecha Volver y Título de la Clase (escritorio >= 1024px) */}
+          <div className="hidden lg:flex items-center gap-2.5 min-w-0">
             <button
               id="btn-back-from-lesson"
               type="button"
@@ -230,7 +268,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
         </div>
 
         {/* Lado derecho: Botón Google Meet + Notificaciones + Perfil */}
-        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-4 shrink-0">
           {/* Botón Unirse a Meet (habilitado automáticamente al horario exacto de inicio) */}
           {meetAccess.canJoin && meetAccess.meetUrl ? (
             <a
@@ -238,10 +276,12 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
               href={meetAccess.meetUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-full bg-[#00537A] hover:bg-[#004262] border border-[#00537A] text-xs sm:text-sm font-semibold text-white shadow-2xs transition cursor-pointer"
+              aria-label="Unirse a Meet"
+              title="Unirse a Meet"
+              className="flex items-center justify-center lg:gap-2 w-11 h-11 lg:w-auto lg:h-auto lg:px-4 lg:py-2 rounded-full bg-[#00537A] hover:bg-[#004262] border border-[#00537A] text-xs sm:text-sm font-semibold text-white shadow-2xs transition cursor-pointer shrink-0"
             >
-              <Video className="w-4 h-4 text-white" />
-              <span className="hidden sm:inline">Unirse a Meet</span>
+              <Video className="w-[18px] h-[18px] lg:w-4 lg:h-4 text-white" />
+              <span className="hidden lg:inline">Unirse a Meet</span>
             </a>
           ) : meetAccess.reason === 'before_start' ? (
             <div className="flex flex-col items-end gap-0.5">
@@ -250,35 +290,46 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
                 type="button"
                 disabled
                 aria-disabled="true"
-                title={meetAccess.availabilityMessage || undefined}
-                className="flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-full bg-slate-200 border border-slate-300/80 text-xs sm:text-sm font-semibold text-slate-500 cursor-not-allowed"
+                aria-label={
+                  meetAccess.availabilityMessage
+                    ? `Unirse a Meet (${meetAccess.availabilityMessage})`
+                    : 'Unirse a Meet'
+                }
+                title={meetAccess.availabilityMessage || 'Unirse a Meet'}
+                className="flex items-center justify-center lg:gap-2 w-11 h-11 lg:w-auto lg:h-auto lg:px-4 lg:py-2 rounded-full bg-slate-200 border border-slate-300/80 text-xs sm:text-sm font-semibold text-slate-500 cursor-not-allowed shrink-0"
               >
-                <Video className="w-4 h-4 text-slate-400" />
-                <span className="hidden sm:inline">Unirse a Meet</span>
+                <Video className="w-[18px] h-[18px] lg:w-4 lg:h-4 text-slate-400" />
+                <span className="hidden lg:inline">Unirse a Meet</span>
               </button>
               {meetAccess.availabilityMessage && (
-                <span className="text-[11px] font-semibold text-slate-500">
+                <span className="hidden lg:inline text-[11px] font-semibold text-slate-500">
                   {meetAccess.availabilityMessage}
                 </span>
               )}
             </div>
           ) : (
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-500 text-xs font-semibold">
-              <Video className="w-3.5 h-3.5" />
-              <span>
-                {meetAccess.reason === 'pending_payment'
-                  ? 'Meet pendiente de pago'
-                  : meetAccess.reason === 'cancelled'
-                  ? 'Clase cancelada'
-                  : 'Meet sin asignar'}
-              </span>
-            </div>
+            <>
+              <button
+                type="button"
+                disabled
+                aria-disabled="true"
+                aria-label={meetUnavailableLabel}
+                title={meetUnavailableLabel}
+                className="lg:hidden flex items-center justify-center w-11 h-11 rounded-full bg-slate-100 border border-slate-200/90 text-slate-400 cursor-not-allowed shrink-0"
+              >
+                <Video className="w-[18px] h-[18px]" />
+              </button>
+              <div className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-500 text-xs font-semibold">
+                <Video className="w-3.5 h-3.5" />
+                <span>{meetUnavailableLabel}</span>
+              </div>
+            </>
           )}
 
           {/* Notificaciones */}
           <button
             type="button"
-            className="p-2 sm:p-2.5 rounded-full text-slate-700 hover:text-[#00537A] hover:bg-white/80 transition-colors cursor-pointer relative"
+            className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 p-2 lg:p-2.5 rounded-full text-slate-700 hover:text-[#00537A] hover:bg-white/80 transition-colors cursor-pointer relative flex items-center justify-center shrink-0"
             title="Notificaciones"
             aria-label="Notificaciones"
           >
@@ -291,57 +342,131 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
               type="button"
               id="user-profile-capsule"
               onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-              className="flex items-center gap-2 bg-white border border-slate-200/90 rounded-full px-3 sm:px-3.5 py-1.5 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer select-none"
+              aria-expanded={profileDropdownOpen}
+              aria-haspopup="menu"
+              aria-label={`Menú de usuario${userProfile?.name ? `: ${userProfile.name}` : ''}`}
+              className="flex items-center gap-1 lg:gap-2 bg-white border border-slate-200/90 rounded-full min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 pl-1.5 pr-2 py-1 lg:px-3.5 lg:py-1.5 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer select-none"
             >
-              <div className="w-6 h-6 rounded-full bg-[#E8F3F8] text-[#00537A] flex items-center justify-center shrink-0">
+              {/* Avatar circular con inicial en móvil (< 1024px) */}
+              <div
+                aria-hidden="true"
+                className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#00537A] text-white flex items-center justify-center font-bold text-sm leading-none shrink-0"
+              >
+                {userInitial}
+              </div>
+
+              {/* Icono y nombre completo en escritorio (>= 1024px) */}
+              <div className="hidden lg:flex w-6 h-6 rounded-full bg-[#E8F3F8] text-[#00537A] items-center justify-center shrink-0">
                 <User className="w-3.5 h-3.5" />
               </div>
-              <span className="text-xs sm:text-sm font-semibold text-slate-800 max-w-[100px] truncate">
+              <span className="hidden lg:inline text-xs sm:text-sm font-semibold text-slate-800 max-w-[100px] truncate">
                 {userProfile?.name || 'Usuario'}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                  profileDropdownOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
 
             {profileDropdownOpen && (
-              <div
-                id="user-profile-dropdown"
-                className="absolute right-0 mt-2 w-52 bg-white rounded-2xl shadow-lg border border-slate-100 py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
-              >
-                <div className="px-4 py-2 border-b border-slate-100">
-                  <p className="text-xs text-slate-500 font-medium">Conectado como</p>
-                  <p className="text-sm font-bold text-slate-900 truncate">
-                    {userProfile?.name || 'Usuario'}
-                  </p>
-                  <p className="text-xs text-slate-400 truncate">{user?.email}</p>
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setProfileDropdownOpen(false)}
+                  aria-hidden="true"
+                />
+                <div
+                  id="user-profile-dropdown"
+                  role="menu"
+                  className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-lg border border-slate-100 py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
+                >
+                  <div className="px-4 py-2 border-b border-slate-100">
+                    <p className="text-xs text-slate-500 font-medium">Conectado como</p>
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {userProfile?.name || 'Usuario'}
+                    </p>
+                    <p className="text-xs text-slate-400 truncate">{user?.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileDropdownOpen(false);
+                      handleBack();
+                    }}
+                    className="w-full px-4 py-2.5 lg:py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Home className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    Ir al panel principal
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileDropdownOpen(false);
+                      handleLogout();
+                    }}
+                    className="w-full px-4 py-2.5 lg:py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                    Cerrar sesión
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleBack}
-                  className="w-full px-4 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <Home className="w-3.5 h-3.5 text-slate-400" />
-                  Ir al panel principal
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="w-full px-4 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5 text-rose-500" />
-                  Cerrar sesión
-                </button>
-              </div>
+              </>
             )}
           </div>
         </div>
       </header>
 
+      {/* SUB-ENCABEZADO MÓVIL (< 1024px): Volver + Título + Info y estado independiente de Google Meet */}
+      <div className="lg:hidden w-full px-3 sm:px-6 pb-2 space-y-1.5 relative z-20">
+        {mobileMeetStatusMessage && (
+          <div
+            id="mobile-meet-availability-message"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/85 border border-slate-200/80 text-xs font-semibold text-slate-600 shadow-2xs"
+          >
+            <Video className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="leading-snug">{mobileMeetStatusMessage}</span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            id="btn-back-from-lesson-mobile"
+            type="button"
+            onClick={handleBack}
+            className="w-10 h-10 rounded-full bg-white hover:bg-slate-100 border border-slate-200/90 flex items-center justify-center text-slate-700 transition cursor-pointer shadow-2xs shrink-0"
+            title="Volver al panel"
+            aria-label="Volver al panel"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+
+          <p className="text-sm sm:text-base font-bold text-slate-900 truncate flex-1 min-w-0">
+            {lesson ? lesson.title : 'Clase en vivo'}
+          </p>
+
+          {lesson && (
+            <button
+              type="button"
+              onClick={() => setShowInfoModal(true)}
+              className="w-10 h-10 rounded-full text-slate-500 hover:text-slate-700 hover:bg-white/80 flex items-center justify-center transition cursor-pointer shrink-0"
+              title="Ver información de la clase"
+              aria-label="Ver información de la clase"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* ÁREA PRINCIPAL: BARRA LATERAL FLOTANTE + CONTENIDO DE LA CLASE */}
-      <div className="flex-1 w-full px-3 sm:px-6 lg:px-8 py-2 sm:py-4 flex gap-4 sm:gap-6 relative z-10">
-        {/* BARRA LATERAL FLOTANTE (mockup clase.png) */}
+      <div className="flex-1 w-full px-2.5 sm:px-6 lg:px-8 py-1.5 sm:py-3 lg:py-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] lg:pb-4 flex gap-4 sm:gap-6 relative z-10">
+        {/* BARRA LATERAL FLOTANTE (solo escritorio >= 1024px) */}
         <aside
           id="lesson-floating-sidebar"
-          className="hidden md:flex flex-col justify-between items-center w-14 lg:w-16 bg-white rounded-[28px] py-6 px-2 shadow-2xs border border-slate-200/80 shrink-0 select-none h-[calc(100vh-100px)] sticky top-20"
+          className="hidden lg:flex flex-col justify-between items-center w-14 lg:w-16 bg-white rounded-[28px] py-6 px-2 shadow-2xs border border-slate-200/80 shrink-0 select-none h-[calc(100vh-100px)] sticky top-20"
         >
           {/* Grupo superior de navegación */}
           <div className="flex flex-col items-center gap-4 w-full">
@@ -424,7 +549,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
         </aside>
 
         {/* CONTENIDO CENTRAL */}
-        <main className="flex-1 min-w-0 flex flex-col gap-5">
+        <main className="flex-1 min-w-0 flex flex-col gap-3.5 lg:gap-5">
           {loading ? (
             <div className="bg-white rounded-[28px] p-16 border border-slate-200/80 flex flex-col items-center justify-center text-slate-400 gap-3 min-h-[400px]">
               <Loader2 className="w-8 h-8 animate-spin text-[#00537A]" />
@@ -486,7 +611,7 @@ export const LessonPage: React.FC<LessonPageProps> = ({ lessonId, onNavigate }) 
               )}
 
               {/* FILA INFERIOR: 3 COMPONENTES AUXILIARES (Metrónomo, Piano o Pizarra, Tuner) */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-5 min-w-0">
                 {/* 1. Metrónomo */}
                 <Metronome />
 

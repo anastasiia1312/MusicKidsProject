@@ -890,19 +890,19 @@ export const Whiteboard: React.FC<WhiteboardProps> = ({
   return (
     <div
       id="lesson-whiteboard-section"
-      className="bg-white rounded-[28px] border border-slate-200/90 shadow-2xs overflow-hidden"
+      className="bg-white rounded-2xl lg:rounded-[28px] border border-slate-200/90 shadow-2xs overflow-hidden"
     >
       {/* Encabezado de la pizarra */}
-      <div className="p-4 sm:p-5 pb-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-[#E8F3F8] text-[#00537A] flex items-center justify-center shrink-0">
-            <PenTool className="w-5 h-5" />
+      <div className="px-3 py-2 sm:px-4 sm:py-2.5 lg:p-5 lg:pb-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 lg:gap-3 border-b border-slate-100">
+        <div className="flex items-center gap-2.5 lg:gap-3">
+          <div className="w-8 h-8 lg:w-10 lg:h-10 rounded-full bg-[#E8F3F8] text-[#00537A] flex items-center justify-center shrink-0">
+            <PenTool className="w-4 h-4 lg:w-5 lg:h-5" />
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+            <h2 className="text-sm sm:text-base lg:text-lg font-bold text-slate-900">
               Pizarra de la clase
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="hidden lg:block text-xs text-slate-500">
               Espacio interactivo de dibujo libre y plantillas musicales.
             </p>
           </div>
