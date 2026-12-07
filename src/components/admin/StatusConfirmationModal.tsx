@@ -57,7 +57,7 @@ export const StatusConfirmationModal: React.FC<StatusConfirmationModalProps> = (
   return (
     <div
       id="status-confirmation-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isLoading) {
           onClose();
@@ -67,23 +67,23 @@ export const StatusConfirmationModal: React.FC<StatusConfirmationModalProps> = (
       aria-modal="true"
       aria-labelledby="status-modal-title"
     >
-      <div className="bg-white rounded-3xl shadow-2xl border border-slate-100 max-w-lg w-full overflow-hidden relative animate-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 max-w-lg w-full max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[90dvh] flex flex-col overflow-hidden relative animate-in zoom-in-95 duration-200">
         {/* Botón cerrar X */}
         <button
           type="button"
           onClick={onClose}
           disabled={isLoading}
-          className="absolute top-4 right-4 p-2 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
+          className="absolute top-3 right-3 sm:top-4 sm:right-4 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer z-10"
           aria-label="Cerrar modal"
         >
           <X className="w-5 h-5" />
         </button>
 
-        <div className="p-6 sm:p-8 space-y-6">
+        <div className="p-4 sm:p-8 space-y-5 sm:space-y-6 overflow-y-auto flex-1">
           {/* Encabezado con Ícono Grande */}
-          <div className="flex items-start gap-4">
+          <div className="flex items-start gap-3 sm:gap-4">
             <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+              className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shrink-0 ${
                 isDeactivating
                   ? 'bg-rose-100 text-rose-600'
                   : 'bg-emerald-100 text-emerald-600'
@@ -96,7 +96,7 @@ export const StatusConfirmationModal: React.FC<StatusConfirmationModalProps> = (
               )}
             </div>
 
-            <div className="space-y-1 pr-6">
+            <div className="space-y-1 pr-9 sm:pr-6 min-w-0">
               <span
                 className={`text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full inline-block ${
                   isDeactivating
@@ -109,7 +109,7 @@ export const StatusConfirmationModal: React.FC<StatusConfirmationModalProps> = (
 
               <h3
                 id="status-modal-title"
-                className="font-parkinsans text-xl sm:text-2xl font-bold text-slate-900"
+                className="font-parkinsans text-lg sm:text-2xl font-bold text-slate-900"
                 style={{ fontFamily: "'Parkinsans', sans-serif" }}
               >
                 {isDeactivating
@@ -120,15 +120,15 @@ export const StatusConfirmationModal: React.FC<StatusConfirmationModalProps> = (
           </div>
 
           {/* Caja con Datos del Usuario Afectado */}
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5 font-siemreap">
-            <div className="flex items-center justify-between">
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5 font-siemreap">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-slate-500 font-medium">Usuario:</span>
               <span className="text-xs font-bold text-slate-800">
                 {targetUser.role === 'teacher' ? 'Profesor' : 'Alumno'}
               </span>
             </div>
-            <p className="font-bold text-slate-900 text-base">{targetUser.name}</p>
-            <p className="text-xs text-slate-600 truncate">{targetUser.email}</p>
+            <p className="font-bold text-slate-900 text-base break-words">{targetUser.name}</p>
+            <p className="text-xs text-slate-600 break-all sm:truncate">{targetUser.email}</p>
           </div>
 
           {/* Explicación de consecuencias */}
@@ -175,7 +175,7 @@ export const StatusConfirmationModal: React.FC<StatusConfirmationModalProps> = (
               id="btn-cancel-status-modal"
               onClick={onClose}
               disabled={isLoading}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors disabled:opacity-50 cursor-pointer text-center"
+              className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-full text-sm font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors disabled:opacity-50 cursor-pointer text-center"
             >
               Cancelar
             </button>
@@ -185,7 +185,7 @@ export const StatusConfirmationModal: React.FC<StatusConfirmationModalProps> = (
               id="btn-confirm-status-modal"
               onClick={onConfirm}
               disabled={isLoading}
-              className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 ${
+              className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 ${
                 isDeactivating
                   ? 'bg-rose-600 hover:bg-rose-700 focus:ring-2 focus:ring-rose-500/20'
                   : 'bg-emerald-600 hover:bg-emerald-700 focus:ring-2 focus:ring-emerald-500/20'

@@ -85,7 +85,7 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
   return (
     <div
       id="user-detail-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -93,34 +93,34 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
       aria-modal="true"
       aria-labelledby="user-detail-modal-title"
     >
-      <div className="bg-white rounded-3xl shadow-2xl border border-slate-100 max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden relative animate-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 max-w-2xl w-full max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[90dvh] flex flex-col overflow-hidden relative animate-in zoom-in-95 duration-200">
         {/* Cabecera del Modal */}
-        <div className="p-6 sm:p-8 bg-gradient-to-r from-[#F0F4F8] via-[#E8F3F8] to-[#F0F4F8] border-b border-slate-200/80 relative">
+        <div className="p-4 sm:p-8 bg-gradient-to-r from-[#F0F4F8] via-[#E8F3F8] to-[#F0F4F8] border-b border-slate-200/80 relative shrink-0">
           <button
             type="button"
             id="btn-close-modal-x"
             onClick={onClose}
-            className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors cursor-pointer"
+            className="absolute top-3 right-3 sm:top-5 sm:right-5 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors cursor-pointer"
             aria-label="Cerrar modal"
           >
             <X className="w-5 h-5" />
           </button>
 
-          <div className="flex items-start gap-4 sm:gap-5">
+          <div className="flex items-start gap-3 sm:gap-5">
             {/* Avatar o Iniciales */}
             {user.photoURL ? (
               <img
                 src={user.photoURL}
                 alt={user.name}
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-white shadow-md shrink-0"
+                className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-white shadow-md shrink-0"
               />
             ) : (
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#00537A] text-white flex items-center justify-center font-bold text-2xl sm:text-3xl shadow-md shrink-0">
+              <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl bg-[#00537A] text-white flex items-center justify-center font-bold text-xl sm:text-3xl shadow-md shrink-0">
                 {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
               </div>
             )}
 
-            <div className="flex-1 min-w-0 pr-8">
+            <div className="flex-1 min-w-0 pr-9 sm:pr-8">
               <div className="flex flex-wrap items-center gap-2 mb-1.5">
                 {/* Badge de Rol */}
                 {user.role === 'teacher' && (
@@ -163,22 +163,22 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
 
               <h2
                 id="user-detail-modal-title"
-                className="font-parkinsans text-xl sm:text-2xl font-bold text-slate-900 truncate"
+                className="font-parkinsans text-lg sm:text-2xl font-bold text-slate-900 break-words sm:truncate"
                 style={{ fontFamily: "'Parkinsans', sans-serif" }}
               >
                 {user.name}
               </h2>
 
-              <p className="text-xs sm:text-sm text-slate-600 flex items-center gap-1.5 mt-0.5 truncate font-siemreap">
-                <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">{user.email}</span>
+              <p className="text-xs sm:text-sm text-slate-600 flex items-start sm:items-center gap-1.5 mt-0.5 font-siemreap min-w-0">
+                <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5 sm:mt-0" />
+                <span className="break-all sm:truncate">{user.email}</span>
               </p>
             </div>
           </div>
         </div>
 
         {/* Cuerpo del Modal (Scrolleable) */}
-        <div className="p-6 sm:p-8 overflow-y-auto space-y-6 flex-1 text-slate-800 font-siemreap">
+        <div className="p-4 sm:p-8 overflow-y-auto space-y-5 sm:space-y-6 flex-1 text-slate-800 font-siemreap">
           {/* Bloque: Información General de la Cuenta */}
           <div>
             <h3 className="text-xs font-bold tracking-wider text-slate-400 uppercase mb-3 flex items-center gap-1.5 font-parkinsans">
@@ -324,12 +324,12 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
                       .map((p) => (
                         <div
                           key={p.id}
-                          className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+                          className="flex flex-wrap items-center justify-between gap-1.5 text-xs px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
                         >
                           <span className="font-medium text-slate-700">
                             {PLAN_LABELS[p.id] || p.id}
                           </span>
-                          <span className="font-bold text-slate-900">
+                          <span className="font-bold text-slate-900 shrink-0">
                             ${p.price ? p.price.toFixed(2) : '0.00'} / mes
                           </span>
                         </div>
@@ -398,12 +398,12 @@ export const UserDetailModal: React.FC<UserDetailModalProps> = ({
         </div>
 
         {/* Footer del Modal */}
-        <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-200/80 flex items-center justify-end">
+        <div className="p-3.5 sm:p-5 bg-slate-50 border-t border-slate-200/80 flex items-center justify-end shrink-0">
           <button
             type="button"
             id="btn-close-modal-bottom"
             onClick={onClose}
-            className="px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 shadow-2xs transition-colors cursor-pointer"
+            className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full text-sm font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 shadow-2xs transition-colors cursor-pointer"
           >
             Cerrar
           </button>

@@ -129,7 +129,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   return (
     <div
       id="create-user-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitInFlightRef.current) {
           onClose();
@@ -139,9 +139,9 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
       aria-modal="true"
       aria-labelledby="create-user-modal-title"
     >
-      <div className="bg-white rounded-3xl shadow-2xl border border-slate-100 max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden relative animate-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 max-w-lg w-full max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[90dvh] flex flex-col overflow-hidden relative animate-in zoom-in-95 duration-200">
         {/* Cabecera */}
-        <div className="p-6 bg-gradient-to-r from-[#F0F4F8] via-[#E8F3F8] to-[#F0F4F8] border-b border-slate-200/80 relative">
+        <div className="p-4 sm:p-6 bg-gradient-to-r from-[#F0F4F8] via-[#E8F3F8] to-[#F0F4F8] border-b border-slate-200/80 relative shrink-0">
           <button
             type="button"
             id="btn-close-create-user-modal"
@@ -149,20 +149,20 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
               if (!submitInFlightRef.current) onClose();
             }}
             disabled={isSubmitting}
-            className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors disabled:opacity-50 cursor-pointer"
+            className="absolute top-3 right-3 sm:top-5 sm:right-5 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-white/80 transition-colors disabled:opacity-50 cursor-pointer"
             aria-label="Cerrar modal"
           >
             <X className="w-5 h-5" />
           </button>
 
-          <div className="flex items-start gap-3.5 pr-8">
-            <div className="w-11 h-11 rounded-2xl bg-[#00537A] text-white flex items-center justify-center shadow-xs shrink-0">
+          <div className="flex items-start gap-3 sm:gap-3.5 pr-10 sm:pr-8">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#00537A] text-white flex items-center justify-center shadow-xs shrink-0">
               <UserPlus className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2
                 id="create-user-modal-title"
-                className="font-parkinsans text-xl font-bold text-slate-900"
+                className="font-parkinsans text-lg sm:text-xl font-bold text-slate-900"
                 style={{ fontFamily: "'Parkinsans', sans-serif" }}
               >
                 Nuevo usuario
@@ -178,7 +178,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
         <form
           id="admin-create-user-form"
           onSubmit={handleSubmit}
-          className="p-6 overflow-y-auto space-y-4 flex-1 font-siemreap"
+          className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 font-siemreap"
         >
           {errorMessage && (
             <div
@@ -214,7 +214,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 placeholder="Ej. María López"
                 disabled={isSubmitting}
                 autoComplete="off"
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-sm placeholder:text-slate-400 disabled:opacity-60"
+                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-base sm:text-sm placeholder:text-slate-400 disabled:opacity-60"
               />
             </div>
           </div>
@@ -242,7 +242,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 placeholder="usuario@email.com"
                 disabled={isSubmitting}
                 autoComplete="off"
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-sm placeholder:text-slate-400 disabled:opacity-60"
+                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-base sm:text-sm placeholder:text-slate-400 disabled:opacity-60"
               />
             </div>
           </div>
@@ -270,13 +270,13 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 placeholder="Mínimo 6 caracteres"
                 disabled={isSubmitting}
                 autoComplete="new-password"
-                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-sm placeholder:text-slate-400 disabled:opacity-60"
+                className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-base sm:text-sm placeholder:text-slate-400 disabled:opacity-60"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 disabled={isSubmitting}
-                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                className="absolute inset-y-0 right-0 min-w-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                 aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -306,7 +306,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                   if (errorMessage) setErrorMessage(null);
                 }}
                 disabled={isSubmitting}
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-sm disabled:opacity-60"
+                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#00537A]/20 focus:border-[#00537A] outline-none transition-all text-slate-800 text-base sm:text-sm disabled:opacity-60"
               />
             </div>
           </div>
@@ -316,7 +316,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
             <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-2 font-parkinsans">
               Rol
             </span>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               <button
                 type="button"
                 id="admin-create-role-teacher"
@@ -325,7 +325,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                   if (errorMessage) setErrorMessage(null);
                 }}
                 disabled={isSubmitting}
-                className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition-all cursor-pointer disabled:opacity-60 ${
+                className={`min-h-[48px] p-2.5 sm:p-3 rounded-2xl border text-left flex items-center gap-2 sm:gap-2.5 transition-all cursor-pointer disabled:opacity-60 ${
                   role === 'teacher'
                     ? 'border-[#00537A] bg-[#E8F3F8]/70 ring-1 ring-[#00537A]/30 text-[#00537A]'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100/70'
@@ -340,7 +340,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 >
                   <GraduationCap className="w-4 h-4" />
                 </div>
-                <span className="font-bold text-sm text-slate-900">Profesor</span>
+                <span className="font-bold text-sm text-slate-900 truncate">Profesor</span>
               </button>
 
               <button
@@ -351,7 +351,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                   if (errorMessage) setErrorMessage(null);
                 }}
                 disabled={isSubmitting}
-                className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition-all cursor-pointer disabled:opacity-60 ${
+                className={`min-h-[48px] p-2.5 sm:p-3 rounded-2xl border text-left flex items-center gap-2 sm:gap-2.5 transition-all cursor-pointer disabled:opacity-60 ${
                   role === 'student'
                     ? 'border-[#00537A] bg-[#E8F3F8]/70 ring-1 ring-[#00537A]/30 text-[#00537A]'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100/70'
@@ -366,7 +366,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 >
                   <Music className="w-4 h-4" />
                 </div>
-                <span className="font-bold text-sm text-slate-900">Alumno</span>
+                <span className="font-bold text-sm text-slate-900 truncate">Alumno</span>
               </button>
             </div>
           </div>
@@ -380,7 +380,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 if (!submitInFlightRef.current) onClose();
               }}
               disabled={isSubmitting}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors disabled:opacity-50 cursor-pointer text-center"
+              className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-full text-sm font-bold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors disabled:opacity-50 cursor-pointer text-center"
             >
               Cancelar
             </button>
@@ -389,7 +389,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
               type="submit"
               id="btn-submit-create-user"
               disabled={isSubmitting}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold text-white bg-[#00537A] hover:bg-[#004262] shadow-sm transition-all cursor-pointer disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold text-white bg-[#00537A] hover:bg-[#004262] shadow-sm transition-all cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? (
                 <>
