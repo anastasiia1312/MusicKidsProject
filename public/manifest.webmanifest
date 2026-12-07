@@ -1,0 +1,37 @@
+{
+  "id": "/",
+  "name": "MusicKids",
+  "short_name": "MusicKids",
+  "description": "Plataforma educativa de música para niños y adolescentes, con clases virtuales, herramientas musicales interactivas y materiales educativos.",
+  "lang": "es-AR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "categories": [
+    "education",
+    "music"
+  ],
+  "theme_color": "#00537A",
+  "background_color": "#F0F4F8",
+  "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
