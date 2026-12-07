@@ -23,6 +23,13 @@ export interface TeacherLayoutProps {
   onRefreshData?: () => void;
 }
 
+function getUserInitial(name: string | null | undefined, fallback: string): string {
+  const trimmed = (name ?? '').trim();
+  if (!trimmed) return fallback;
+  const firstChar = Array.from(trimmed)[0];
+  return firstChar ? firstChar.toLocaleUpperCase('es-AR') : fallback;
+}
+
 export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
   children,
   activeSection,
@@ -33,6 +40,8 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [unreadSupportCount, setUnreadSupportCount] = useState<number>(0);
 
+  const userInitial = getUserInitial(userProfile?.name, 'P');
+
   useEffect(() => {
     if (!user?.uid) return;
     const unsubscribe = subscribeToUserSupportCount(user.uid, (count) => {
@@ -40,6 +49,17 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
     });
     return () => unsubscribe();
   }, [user?.uid]);
+
+  useEffect(() => {
+    if (!profileDropdownOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProfileDropdownOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [profileDropdownOpen]);
 
   const handleLogout = async () => {
     try {
@@ -49,6 +69,49 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
       console.error('Error al cerrar sesión:', error);
     }
   };
+
+  const mobileNavItems = [
+    {
+      id: 'mobile-nav-panel',
+      label: 'Panel',
+      path: '/teacher/dashboard',
+      isActive: activeSection === 'dashboard',
+      icon: Home,
+      badgeCount: 0,
+    },
+    {
+      id: 'mobile-nav-clases',
+      label: 'Clases',
+      path: '/teacher/availability',
+      isActive: activeSection === 'classes',
+      icon: Calendar,
+      badgeCount: 0,
+    },
+    {
+      id: 'mobile-nav-tareas-materiales',
+      label: 'Tareas y Materiales',
+      path: '/teacher/tasks',
+      isActive: activeSection === 'tasks' || activeSection === 'materials',
+      icon: BookOpen,
+      badgeCount: 0,
+    },
+    {
+      id: 'mobile-nav-estadisticas',
+      label: 'Estadísticas',
+      path: '/teacher/stats',
+      isActive: activeSection === 'stats',
+      icon: BarChart2,
+      badgeCount: 0,
+    },
+    {
+      id: 'mobile-nav-soporte',
+      label: 'Soporte técnico',
+      path: '/teacher/support',
+      isActive: activeSection === 'support',
+      icon: Headphones,
+      badgeCount: unreadSupportCount,
+    },
+  ];
 
   return (
     <div
@@ -94,9 +157,9 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
       {/* HEADER SUPERIOR */}
       <header
         id="teacher-dashboard-header"
-        className="mk-panel-container mk-panel-header px-4 sm:px-5 lg:px-6 flex items-center justify-between gap-2 relative z-20"
+        className="mk-panel-container mk-panel-header px-3.5 sm:px-5 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 relative z-40"
       >
-        {/* Bloque Izquierdo: Logotipo MusicKids + Menú + Saludo */}
+        {/* Bloque Izquierdo: Logotipo MusicKids (+ Menú y Saludo en escritorio) */}
         <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
           {/* Logotipo oficial MusicKids */}
           <div
@@ -125,12 +188,12 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
             </span>
           </div>
 
-          {/* Botón Menú Hamburguesa */}
+          {/* Botón Menú Hamburguesa (solo escritorio >= lg) */}
           <button
             type="button"
             id="toggle-sidebar-btn"
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className="mk-icon-btn inline-flex items-center justify-center rounded-xl text-slate-700 hover:bg-white/80 hover:text-[#00537A] transition-colors cursor-pointer shrink-0"
+            className="mk-icon-btn hidden lg:inline-flex items-center justify-center rounded-xl text-slate-700 hover:bg-white/80 hover:text-[#00537A] transition-colors cursor-pointer shrink-0"
             aria-label={isSidebarCollapsed ? "Expandir menú lateral" : "Colapsar menú lateral"}
             title={isSidebarCollapsed ? "Expandir menú lateral" : "Colapsar menú lateral"}
           >
@@ -148,7 +211,7 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
         </div>
 
         {/* Bloque Derecho: Notificaciones + Perfil del Profesor */}
-        <div className="flex items-center gap-2 sm:gap-3 relative shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 relative shrink-0">
           {/* Icono Notificaciones */}
           <NotificationBellMenu
             role="teacher"
@@ -163,15 +226,31 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
               type="button"
               id="teacher-profile-capsule"
               onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-              className="min-h-[44px] sm:min-h-[36px] flex items-center gap-2 bg-white border border-slate-200/90 rounded-full px-3 sm:px-3.5 py-1 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer select-none"
+              aria-haspopup="menu"
+              aria-expanded={profileDropdownOpen}
+              aria-label={`Menú de usuario (${userProfile?.name || 'Profesor'})`}
+              className="min-h-[44px] min-w-[44px] lg:min-h-[36px] lg:min-w-0 flex items-center justify-center gap-1.5 lg:gap-2 bg-white border border-slate-200/90 rounded-full pl-1.5 pr-2 lg:px-3.5 py-1 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00537A]/40"
             >
-              <div className="w-5 h-5 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
+              {/* Avatar circular con inicial en móvil (< lg) */}
+              <span
+                aria-hidden="true"
+                className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#00537A] text-white text-sm font-bold flex items-center justify-center shrink-0 tracking-tight"
+              >
+                {userInitial}
+              </span>
+
+              {/* Cápsula original en escritorio (>= lg) */}
+              <div className="hidden lg:flex w-5 h-5 rounded-full bg-slate-100 text-slate-700 items-center justify-center shrink-0 overflow-hidden">
                 <User className="w-3.5 h-3.5" />
               </div>
-              <span className="text-[13px] sm:text-sm font-semibold text-slate-800 max-w-[110px] sm:max-w-[170px] truncate">
+              <span className="hidden lg:inline text-sm font-semibold text-slate-800 max-w-[170px] truncate">
                 {userProfile?.name || 'Tu Nombre'}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <ChevronDown
+                className={`w-4 h-4 lg:w-3.5 lg:h-3.5 text-slate-500 lg:text-slate-400 shrink-0 transition-transform duration-150 ${
+                  profileDropdownOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
 
             {/* Dropdown flotante de perfil */}
@@ -183,7 +262,9 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
                 />
                 <div
                   id="teacher-profile-dropdown"
-                  className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-lg border border-slate-100 py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
+                  role="menu"
+                  aria-label="Opciones de cuenta"
+                  className="absolute right-0 mt-2 w-56 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-lg border border-slate-100 py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150"
                 >
                   <div className="px-3.5 py-2 border-b border-slate-100">
                     <p className="text-[12px] text-slate-500 font-medium">Conectado como</p>
@@ -194,6 +275,7 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
                   </div>
                   <button
                     type="button"
+                    role="menuitem"
                     id="dropdown-teacher-profile-link"
                     onClick={() => {
                       setProfileDropdownOpen(false);
@@ -206,6 +288,7 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
                   </button>
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setProfileDropdownOpen(false);
                       handleLogout();
@@ -222,13 +305,13 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
         </div>
       </header>
 
-      {/* CONTENIDO PRINCIPAL (SIDEBAR + CONTENIDO DE PÁGINA) */}
-      <div className="flex-1 mk-panel-container mk-panel-body px-4 sm:px-5 lg:px-6 relative z-10 flex flex-col lg:flex-row items-start">
-        {/* SIDEBAR (Collapsible: Expanded 228px vs Collapsed 64px) */}
+      {/* CONTENIDO PRINCIPAL (SIDEBAR EN ESCRITORIO + CONTENIDO DE PÁGINA) */}
+      <div className="flex-1 mk-panel-container mk-panel-body px-4 sm:px-5 lg:px-6 relative flex flex-col lg:flex-row items-start">
+        {/* SIDEBAR (Solo escritorio >= lg; Expanded 228px vs Collapsed 64px) */}
         <aside
           id="teacher-sidebar"
           aria-expanded={!isSidebarCollapsed}
-          className={`flex flex-col justify-between ${
+          className={`hidden lg:flex flex-col justify-between ${
             isSidebarCollapsed ? 'mk-sidebar-collapsed' : 'mk-sidebar w-full lg:w-[var(--mk-sidebar-w)]'
           } bg-white shadow-sm border border-slate-100/90 shrink-0 self-stretch transition-all duration-200 ease-in-out`}
         >
@@ -381,8 +464,58 @@ export const TeacherLayout: React.FC<TeacherLayoutProps> = ({
         </main>
       </div>
 
-      {/* Espaciado inferior de balance */}
-      <footer className="w-full py-3 shrink-0" />
+      {/* Espaciado inferior de balance (incluye margen para la barra de navegación fija en móvil) */}
+      <footer className="w-full pt-3 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-3 shrink-0" />
+
+      {/* BARRA DE NAVEGACIÓN INFERIOR FIJA EN MÓVIL (< lg) */}
+      <nav
+        id="teacher-mobile-bottom-nav"
+        aria-label="Navegación principal del profesor"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(0,83,122,0.06)] pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="max-w-lg mx-auto px-2 py-1.5 grid grid-cols-5 items-center gap-1">
+          {mobileNavItems.map((item) => {
+            const Icon = item.icon;
+            const accessibleLabel =
+              item.badgeCount > 0
+                ? `${item.label} (${item.badgeCount} sin leer)`
+                : item.label;
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                id={item.id}
+                onClick={() => onNavigate(item.path)}
+                aria-label={accessibleLabel}
+                aria-current={item.isActive ? 'page' : undefined}
+                title={item.label}
+                className={`w-full min-h-[46px] min-w-[44px] flex items-center justify-center rounded-2xl transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00537A]/50 ${
+                  item.isActive
+                    ? 'bg-[#E8F3F8] text-[#00537A]'
+                    : 'text-slate-500 hover:text-[#00537A] hover:bg-slate-100/80 active:bg-slate-100'
+                }`}
+              >
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon
+                    className="w-[22px] h-[22px]"
+                    strokeWidth={item.isActive ? 2.25 : 2}
+                    aria-hidden="true"
+                  />
+                  {item.badgeCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FFB800] text-[#00537A] text-[10px] font-extrabold leading-none flex items-center justify-center ring-2 ring-white"
+                    >
+                      {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 };
