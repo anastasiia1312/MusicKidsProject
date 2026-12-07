@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.music_kids_project.twa",
+        "sha256_cert_fingerprints": ["03:57:39:60:A9:70:2A:E8:E2:16:AB:2C:FC:8C:3D:79:0A:A7:8F:E4:36:C3:A0:4F:01:FA:A2:C2:2D:26:D7:2C"]
+      }
+    }]
